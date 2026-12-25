@@ -582,4 +582,82 @@ rm -f "$HOME/.config/knot/swarms/testswarm/nodes/strand-a.json" \
       "$HOME/.config/knot/swarms/testswarm/nodes/strand-c.json"
 unset MOCK_SSH_TARGETS_LOG
 
+echo "=== [Test 13] Dev-Strand Safe TLS Cert-Drift Sync (Worktree Untouched) ==="
+export HOME="$TMP_DIR/home"
+export MOCK_REMOTE_HOME="$TMP_DIR/dev_remote_home"
+DEV_WORKTREE="$MOCK_REMOTE_HOME/Dev/knot-mesh"
+mkdir -p "$HOME/.config/Deskflow/tls" "$MOCK_REMOTE_HOME/.config/knot" "$MOCK_REMOTE_HOME/.config/Deskflow/tls" "$DEV_WORKTREE/.git"
+echo "dev" > "$MOCK_REMOTE_HOME/.config/knot/install_type"
+echo "uncommitted local edit" > "$DEV_WORKTREE/dirty.txt"
+
+DEV_AUTH_PEM="$TMP_DIR/dev_auth.pem"
+DEV_DRIFT_PEM="$TMP_DIR/dev_drift.pem"
+openssl req -x509 -nodes -days 365 -subj "/CN=Deskflow-Anchor" -newkey rsa:2048 \
+  -keyout "$DEV_AUTH_PEM" -out "$DEV_AUTH_PEM" 2>"$TMP_DIR/openssl_sync_auth.log"
+openssl req -x509 -nodes -days 365 -subj "/CN=Deskflow-Drift" -newkey rsa:2048 \
+  -keyout "$DEV_DRIFT_PEM" -out "$DEV_DRIFT_PEM" 2>"$TMP_DIR/openssl_sync_drift.log"
+
+cp "$DEV_AUTH_PEM" "$HOME/.config/Deskflow/tls/deskflow.pem"
+chmod 600 "$HOME/.config/Deskflow/tls/deskflow.pem"
+DEV_AUTH_FP="$(deskflow_cert_sha256 "$DEV_AUTH_PEM")"
+DEV_DRIFT_FP="$(deskflow_cert_sha256 "$DEV_DRIFT_PEM")"
+
+# Seed drifted cert on dev strand with non-matching trust pins
+cp "$DEV_DRIFT_PEM" "$MOCK_REMOTE_HOME/.config/Deskflow/tls/deskflow.pem"
+chmod 644 "$MOCK_REMOTE_HOME/.config/Deskflow/tls/deskflow.pem"
+printf 'v2:sha256:%s\n' "$DEV_DRIFT_FP" > "$MOCK_REMOTE_HOME/.config/Deskflow/tls/trusted-servers"
+printf 'v2:sha256:%s\n' "$DEV_DRIFT_FP" > "$MOCK_REMOTE_HOME/.config/Deskflow/tls/trusted-clients"
+
+DEV_SYNC_OUT="$(swarm_sync_anchor_push "dev-laptop" "testswarm" "$HOME/.config/knot/swarms/testswarm/nodes" "$HOME/.config/knot/swarms/testswarm/topology.json" "$HOME/.config/knot/swarms/testswarm/swarm.conf" 0 0 2>&1)"
+
+# 1. Production code/config push skipped and dev worktree completely untouched
+if ! echo "$DEV_SYNC_OUT" | grep -q "protect dev worktree"; then
+  echo "Error: Expected dev worktree protection warning, got: $DEV_SYNC_OUT" >&2
+  exit 1
+fi
+if [ "$(cat "$DEV_WORKTREE/dirty.txt")" != "uncommitted local edit" ]; then
+  echo "Error: Dev worktree dirty file was modified!" >&2
+  exit 1
+fi
+if [ -d "$MOCK_REMOTE_HOME/.config/knot/swarms/testswarm/nodes" ]; then
+  echo "Error: Dev strand received production swarm manifest push!" >&2
+  exit 1
+fi
+if [ -d "$MOCK_REMOTE_HOME/.local/share/knot-mesh/bin" ]; then
+  echo "Error: Dev strand received production binary overwrite!" >&2
+  exit 1
+fi
+
+# 2. Drifted cert backed up (0600), replaced with Anchor cert (0600), and pins updated (0600)
+if [ "$(deskflow_cert_sha256 "$MOCK_REMOTE_HOME/.config/Deskflow/tls/deskflow.pem")" != "$DEV_AUTH_FP" ]; then
+  echo "Error: Dev strand drifted cert was not repaired!" >&2
+  exit 1
+fi
+test "$(stat -c '%a' "$MOCK_REMOTE_HOME/.config/Deskflow/tls/deskflow.pem")" = "600"
+test "$(stat -c '%a' "$MOCK_REMOTE_HOME/.config/Deskflow/tls/trusted-servers")" = "600"
+test "$(stat -c '%a' "$MOCK_REMOTE_HOME/.config/Deskflow/tls/trusted-clients")" = "600"
+test "$(cat "$MOCK_REMOTE_HOME/.config/Deskflow/tls/trusted-servers")" = "v2:sha256:${DEV_AUTH_FP}"
+test "$(cat "$MOCK_REMOTE_HOME/.config/Deskflow/tls/trusted-clients")" = "v2:sha256:${DEV_AUTH_FP}"
+DEV_BAK_FILES=("$MOCK_REMOTE_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak)
+if [ ! -f "${DEV_BAK_FILES[0]}" ]; then
+  echo "Error: Dev strand drifted cert backup missing!" >&2
+  exit 1
+fi
+test "$(stat -c '%a' "${DEV_BAK_FILES[0]}")" = "600"
+if [ "$(deskflow_cert_sha256 "${DEV_BAK_FILES[0]}")" != "$DEV_DRIFT_FP" ]; then
+  echo "Error: Dev strand backup does not match original drifted cert!" >&2
+  exit 1
+fi
+
+# 3. Re-running on aligned dev strand creates no extra backup
+DEV_BAK_BEFORE="$(ls -1 "$MOCK_REMOTE_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)"
+swarm_sync_anchor_push "dev-laptop" "testswarm" "$HOME/.config/knot/swarms/testswarm/nodes" "$HOME/.config/knot/swarms/testswarm/topology.json" "$HOME/.config/knot/swarms/testswarm/swarm.conf" 0 0 >/dev/null
+DEV_BAK_AFTER="$(ls -1 "$MOCK_REMOTE_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)"
+if [ "$DEV_BAK_BEFORE" != "$DEV_BAK_AFTER" ]; then
+  echo "Error: Aligned dev strand should not create redundant cert backup!" >&2
+  exit 1
+fi
+rm -f "$HOME/.config/Deskflow/tls/deskflow.pem"
+echo "  -> Dev-strand TLS drift repaired (0600 backup + pins) without touching dirty dev worktree: OK"
+
 echo "=== [✓] ALL SWARM SYNC TESTS PASSED! ==="

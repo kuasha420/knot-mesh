@@ -10,6 +10,101 @@ source "$KNOT_ROOT/core/modules/ssh.sh"
 source "$KNOT_ROOT/core/modules/deskflow.sh"
 source "$KNOT_ROOT/core/modules/kdeconnect.sh"
 
+swarm_sync_push_tls_cert() {
+  local target="$1"
+  local tls_cert="$2"
+
+  if [ ! -f "$tls_cert" ] || [ ! -r "$tls_cert" ]; then
+    knot_log_warn "Notice: Authoritative Deskflow TLS cert not found at '$tls_cert'; skipping TLS sync to '$target'."
+    return 0
+  fi
+
+  local auth_fp=""
+  if ! auth_fp="$(deskflow_cert_sha256 "$tls_cert")"; then
+    knot_log_err "Failed to compute SHA-256 fingerprint for authoritative Deskflow cert '$tls_cert'"
+    return 1
+  fi
+
+  local remote_script
+  remote_script="$(cat << 'TLS_REMOTE_EOF'
+set -euo pipefail
+auth_fp="$1"
+tls_dir="$HOME/.config/Deskflow/tls"
+bak_dir="$HOME/.local/state/knot"
+mkdir -p "$tls_dir" "$bak_dir"
+chmod 700 "$tls_dir"
+
+tmp_pem="$(mktemp "$tls_dir/.deskflow.pem.XXXXXX")"
+trap 'rm -f "$tmp_pem"' EXIT
+cat > "$tmp_pem"
+chmod 600 "$tmp_pem"
+
+fetched_fp="$(openssl x509 -in "$tmp_pem" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+if [ "$fetched_fp" != "$auth_fp" ]; then
+  echo "ERROR: transferred cert fingerprint ($fetched_fp) does not match expected Anchor fingerprint ($auth_fp)" >&2
+  exit 1
+fi
+
+need_cert_update=1
+if [ -f "$tls_dir/deskflow.pem" ]; then
+  local_fp="INVALID"
+  if probe_out="$(openssl x509 -in "$tls_dir/deskflow.pem" -noout -fingerprint -sha256 2>&1)"; then
+    local_fp="$(echo "$probe_out" | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+  fi
+  if [ "$local_fp" = "$auth_fp" ]; then
+    need_cert_update=0
+  else
+    ts="$(date -u +%Y%m%dT%H%M%SZ)"
+    bak_path="$bak_dir/deskflow.pem.drifted-${ts}.bak"
+    if [ -e "$bak_path" ]; then
+      bak_path="$(mktemp "$bak_dir/deskflow.pem.drifted-${ts}.XXXXXX.bak")"
+    fi
+    cp -f "$tls_dir/deskflow.pem" "$bak_path"
+    chmod 600 "$bak_path"
+    echo "DRIFT_REPAIRED: backed up drifted cert ($local_fp) to $bak_path"
+  fi
+fi
+
+if [ "$need_cert_update" -eq 1 ]; then
+  mv -f "$tmp_pem" "$tls_dir/deskflow.pem"
+  chmod 600 "$tls_dir/deskflow.pem"
+else
+  chmod 600 "$tls_dir/deskflow.pem"
+  rm -f "$tmp_pem"
+fi
+
+expected_pin="v2:sha256:${auth_fp}"
+for tf in trusted-servers trusted-clients; do
+  current_pin=""
+  if [ -f "$tls_dir/$tf" ]; then
+    current_pin="$(tr -d '[:space:]' < "$tls_dir/$tf")"
+  fi
+  if [ "$current_pin" != "$expected_pin" ]; then
+    tmp_pin="$(mktemp "$tls_dir/.${tf}.XXXXXX")"
+    printf '%s\n' "$expected_pin" > "$tmp_pin"
+    chmod 600 "$tmp_pin"
+    mv -f "$tmp_pin" "$tls_dir/$tf"
+  else
+    chmod 600 "$tls_dir/$tf"
+  fi
+done
+echo "TLS_OK: $auth_fp"
+TLS_REMOTE_EOF
+)"
+
+  local sync_out=""
+  if ! sync_out="$(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$target" "bash -c $(printf %q "$remote_script") -- $(printf %q "$auth_fp")" < "$tls_cert" 2>&1)"; then
+    knot_log_warn "Notice: Failed to sync Deskflow TLS trust to '$target': $sync_out"
+    return 1
+  fi
+  if echo "$sync_out" | grep -q "DRIFT_REPAIRED:"; then
+    knot_log_warn "$target: $(echo "$sync_out" | grep 'DRIFT_REPAIRED:')"
+  else
+    knot_log_ok "Verified Deskflow TLS cert and trust pins on '$target' (${auth_fp:0:12}...)."
+  fi
+  return 0
+}
+
 swarm_sync_anchor_push() {
   local target="$1"
   local active_swarm="$2"
@@ -38,8 +133,16 @@ swarm_sync_anchor_push() {
     fi
 
     if [ "$is_remote_dev" -eq 1 ] && [ "$force_prod" -eq 0 ]; then
-      knot_log_warn "Strand '$target' is running a DEVELOPMENT installation. Skipping production file push & sync."
-      echo -e "  (Use 'knot sync --dev $target' or pass --force-prod to override)"
+      knot_log_warn "Strand '$target' is running a DEVELOPMENT installation. Skipping production code/config push to protect dev worktree."
+      local dev_home
+      dev_home="$(knot_detect_user_home)"
+      local dev_tls_cert="$dev_home/.config/Deskflow/tls/deskflow.pem"
+      if ! swarm_sync_push_tls_cert "$target" "$dev_tls_cert"; then
+        knot_log_warn "Deskflow TLS trust sync failed for dev Strand '$target'."
+        echo -e "  (Use 'knot sync --dev $target' or pass --force-prod to override)"
+        return 1
+      fi
+      echo -e "  (Synced Deskflow TLS trust only; use 'knot sync --dev $target' for dev sync or pass --force-prod to override)"
       return 0
     fi
   fi
@@ -94,10 +197,8 @@ swarm_sync_anchor_push() {
       fi
     fi
 
-    if [ -f "$tls_cert" ] && [ -r "$tls_cert" ]; then
-      if ! rsync_err="$(rsync -az -e "ssh -o BatchMode=yes -o ConnectTimeout=5" "$tls_cert" "${target}:.config/Deskflow/tls/deskflow.pem" 2>&1)"; then
-        knot_log_warn "Notice: Failed to rsync deskflow.pem to '$target': $rsync_err"
-      fi
+    if ! swarm_sync_push_tls_cert "$target" "$tls_cert"; then
+      knot_log_warn "Notice: Failed to synchronize Deskflow TLS cert/pins to '$target'."
     fi
   else
     # Streaming tar fallback for systems without rsync (e.g. rog-ally)
@@ -152,11 +253,8 @@ swarm_sync_anchor_push() {
     fi
     rm -rf "$staging_dir"
 
-    if [ -f "$tls_cert" ] && [ -r "$tls_cert" ]; then
-      local scp_err=""
-      if ! scp_err="$(scp -o BatchMode=yes -o ConnectTimeout=5 "$tls_cert" "${target}:.config/Deskflow/tls/deskflow.pem" 2>&1)"; then
-        knot_log_warn "Notice: Failed to scp deskflow.pem to '$target': $scp_err"
-      fi
+    if ! swarm_sync_push_tls_cert "$target" "$tls_cert"; then
+      knot_log_warn "Notice: Failed to synchronize Deskflow TLS cert/pins to '$target'."
     fi
   fi
 

@@ -339,6 +339,169 @@ deskflow_set_lock() {
   fi
 }
 
+deskflow_cert_sha256() {
+  local pem_path="$1"
+  if [ ! -f "$pem_path" ] || [ ! -r "$pem_path" ]; then
+    return 1
+  fi
+  local fp_out=""
+  if ! fp_out="$(openssl x509 -in "$pem_path" -noout -fingerprint -sha256 2>&1)"; then
+    return 1
+  fi
+  local fp=""
+  fp="$(printf '%s\n' "$fp_out" | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+  if [[ ! "$fp" =~ ^[0-9a-f]{64}$ ]]; then
+    return 1
+  fi
+  printf '%s\n' "$fp"
+}
+
+deskflow_pin_fingerprint() {
+  local tls_dir="$1"
+  local fp="$2"
+  if [[ ! "$fp" =~ ^[0-9a-f]{64}$ ]]; then
+    knot_log_err "Refusing to pin invalid Deskflow TLS fingerprint: '$fp'"
+    return 1
+  fi
+  mkdir -p "$tls_dir"
+  chmod 700 "$tls_dir"
+  local pin_line="v2:sha256:${fp}"
+  local tf=""
+  for tf in trusted-servers trusted-clients; do
+    local tmp_pin=""
+    tmp_pin="$(mktemp "$tls_dir/.${tf}.XXXXXX")"
+    printf '%s\n' "$pin_line" > "$tmp_pin"
+    chmod 600 "$tmp_pin"
+    mv -f "$tmp_pin" "$tls_dir/$tf"
+  done
+}
+
+deskflow_backup_drifted_cert() {
+  local pem_path="$1"
+  local home="$2"
+  local bak_dir="$home/.local/state/knot"
+  mkdir -p "$bak_dir"
+  local ts=""
+  ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  local bak_path="$bak_dir/deskflow.pem.drifted-${ts}.bak"
+  if [ -e "$bak_path" ]; then
+    bak_path="$(mktemp "$bak_dir/deskflow.pem.drifted-${ts}.XXXXXX.bak")"
+  fi
+  cp -f "$pem_path" "$bak_path"
+  chmod 600 "$bak_path"
+  knot_log_warn "Backed up drifted Deskflow TLS certificate to $bak_path"
+}
+
+deskflow_fetch_anchor_cert() {
+  local anchor_host="$1"
+  local anchor_target="${2:-$anchor_host}"
+  local hub_port="${3:-4242}"
+  local out_path="$4"
+  local curl_err=""
+
+  if curl_err="$(curl -kfsSL --max-time 10 "https://${anchor_host}:${hub_port}/dist/deskflow.pem" -o "$out_path" 2>&1)"; then
+    if deskflow_cert_sha256 "$out_path" >/dev/null; then
+      chmod 600 "$out_path"
+      return 0
+    fi
+    knot_log_warn "Fetched payload from https://${anchor_host}:${hub_port}/dist/deskflow.pem is not a valid X.509 certificate."
+    rm -f "$out_path"
+  else
+    knot_log_warn "Failed to fetch Deskflow TLS certificate from https://${anchor_host}:${hub_port}/dist/deskflow.pem: $curl_err"
+    rm -f "$out_path"
+  fi
+
+  local knot_cli="${KNOT_CLI:-}"
+  if [ -z "$knot_cli" ] && command -v knot >/dev/null; then
+    knot_cli="$(command -v knot)"
+  fi
+
+  if [ -n "$knot_cli" ]; then
+    local resolved_ip=""
+    if resolved_ip="$("$knot_cli" resolve "$anchor_target" "$hub_port" 2>&1)" && [ -n "$resolved_ip" ]; then
+      if curl_err="$(curl -kfsSL --max-time 10 "https://${resolved_ip}:${hub_port}/dist/deskflow.pem" -o "$out_path" 2>&1)"; then
+        if deskflow_cert_sha256 "$out_path" >/dev/null; then
+          chmod 600 "$out_path"
+          return 0
+        fi
+        knot_log_warn "Fetched payload from https://${resolved_ip}:${hub_port}/dist/deskflow.pem is not a valid X.509 certificate."
+        rm -f "$out_path"
+      else
+        knot_log_warn "Failed to fetch Deskflow TLS certificate from https://${resolved_ip}:${hub_port}/dist/deskflow.pem: $curl_err"
+        rm -f "$out_path"
+      fi
+    fi
+  fi
+
+  return 1
+}
+
+deskflow_sync_tls_trust() {
+  local is_anchor="$1"
+  local home="$2"
+  local tls_dir="$3"
+  local anchor_host="$4"
+  local anchor_target="${5:-$anchor_host}"
+  local hub_port="${6:-4242}"
+
+  mkdir -p "$tls_dir"
+  chmod 700 "$tls_dir"
+
+  if [ "$is_anchor" -eq 1 ]; then
+    if [ ! -f "$tls_dir/deskflow.pem" ]; then
+      knot_log_info "Generating Anchor Deskflow TLS certificate..."
+      openssl req -x509 -nodes -days 3650 -subj "/CN=Deskflow" -newkey rsa:2048 \
+        -keyout "$tls_dir/deskflow.pem" -out "$tls_dir/deskflow.pem"
+    fi
+    chmod 600 "$tls_dir/deskflow.pem"
+    local anchor_fp=""
+    if ! anchor_fp="$(deskflow_cert_sha256 "$tls_dir/deskflow.pem")"; then
+      knot_log_err "Anchor Deskflow TLS certificate at '$tls_dir/deskflow.pem' is unreadable or invalid X.509."
+      return 1
+    fi
+    deskflow_pin_fingerprint "$tls_dir" "$anchor_fp"
+    return 0
+  fi
+
+  local local_fp=""
+  if [ -f "$tls_dir/deskflow.pem" ]; then
+    if ! local_fp="$(deskflow_cert_sha256 "$tls_dir/deskflow.pem")"; then
+      local_fp="INVALID"
+    fi
+  fi
+
+  local tmp_pem=""
+  tmp_pem="$(mktemp "$tls_dir/.deskflow.pem.XXXXXX")"
+  if deskflow_fetch_anchor_cert "$anchor_host" "$anchor_target" "$hub_port" "$tmp_pem"; then
+    local auth_fp=""
+    auth_fp="$(deskflow_cert_sha256 "$tmp_pem")"
+    if [ ! -f "$tls_dir/deskflow.pem" ]; then
+      mv -f "$tmp_pem" "$tls_dir/deskflow.pem"
+      chmod 600 "$tls_dir/deskflow.pem"
+      knot_log_ok "Synchronized Deskflow TLS certificate from Anchor Hub (${auth_fp:0:12}...)."
+    elif [ "$local_fp" != "$auth_fp" ]; then
+      knot_log_warn "Deskflow TLS certificate drift detected (local: ${local_fp}, Anchor Hub: ${auth_fp}). Repairing..."
+      deskflow_backup_drifted_cert "$tls_dir/deskflow.pem" "$home"
+      mv -f "$tmp_pem" "$tls_dir/deskflow.pem"
+      chmod 600 "$tls_dir/deskflow.pem"
+      knot_log_ok "Replaced drifted Deskflow TLS certificate with authoritative Anchor Hub certificate (${auth_fp:0:12}...)."
+    else
+      rm -f "$tmp_pem"
+      chmod 600 "$tls_dir/deskflow.pem"
+    fi
+    deskflow_pin_fingerprint "$tls_dir" "$auth_fp"
+    return 0
+  fi
+
+  rm -f "$tmp_pem"
+  if [ -f "$tls_dir/deskflow.pem" ]; then
+    knot_log_warn "Anchor Hub unreachable; could not verify local Deskflow TLS certificate (${local_fp}). Leaving existing certificate and trust pins untouched."
+  else
+    knot_log_warn "Anchor Hub unreachable and no local Deskflow TLS certificate exists. Refusing to generate or pin an unverified certificate."
+  fi
+  return 1
+}
+
 deskflow_configure() {
   local home
   home="$(knot_detect_user_home)"
@@ -349,15 +512,22 @@ deskflow_configure() {
   local cfg_dir="$home/.config/Deskflow"
 
   local anchor_host=""
+  local anchor_id=""
+  local hub_port="4242"
   local active_swarm
   active_swarm="$(knot_get_active_swarm)"
   if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
-    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
+    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST="" HUB_PORT=""
     if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
       # shellcheck disable=SC1090
       source "/etc/knot/swarms.d/${active_swarm}.conf"
-      anchor_host="${ANCHOR_HOST:-$ANCHOR_ID}"
+    elif [ -r "$home/.config/knot/swarms/${active_swarm}/swarm.conf" ]; then
+      # shellcheck disable=SC1090
+      source "$home/.config/knot/swarms/${active_swarm}/swarm.conf"
     fi
+    anchor_id="${ANCHOR_ID:-}"
+    anchor_host="${ANCHOR_HOST:-$anchor_id}"
+    hub_port="${HUB_PORT:-4242}"
   fi
 
   # 0. Ensure Deskflow package is installed
@@ -407,45 +577,15 @@ NOTIFY_EOF
 
   # 4. Configure TLS certificates & mutual fingerprint trust across mesh
   local tls_dir="$cfg_dir/tls"
-  mkdir -p "$tls_dir"
-  chmod 700 "$tls_dir"
-
-  if [ ! -f "$tls_dir/deskflow.pem" ]; then
-    if [ "$my_host" = "$anchor_host" ]; then
-      openssl req -x509 -nodes -days 3650 -subj "/CN=Deskflow" -newkey rsa:2048 \
-        -keyout "$tls_dir/deskflow.pem" -out "$tls_dir/deskflow.pem"
-      chmod 600 "$tls_dir/deskflow.pem"
-    else
-      knot_log_info "Fetching Deskflow mesh TLS certificate from Anchor..."
-      local hub_addr="${ANCHOR_HOST:-${anchor_host:-desktop}}:${HUB_PORT:-4242}"
-      local fetched=0
-      if curl -kfsSL "https://${hub_addr}/dist/deskflow.pem" -o "$tls_dir/deskflow.pem"; then
-        fetched=1
-        knot_log_ok "Synchronized Deskflow TLS certificate from Anchor Hub."
-      elif [ -n "${KNOT_CLI:-}" ]; then
-        local resolved_ip
-        if resolved_ip="$("${KNOT_CLI}" resolve "${ANCHOR_TARGET:-${anchor_host:-desktop}}" 4242 2>&1)"; then
-          if curl -kfsSL "https://${resolved_ip}:4242/dist/deskflow.pem" -o "$tls_dir/deskflow.pem"; then
-            fetched=1
-            knot_log_ok "Synchronized Deskflow TLS certificate from Anchor IP ($resolved_ip)."
-          fi
-        fi
-      fi
-
-      if [ $fetched -eq 0 ] && [ ! -f "$tls_dir/deskflow.pem" ]; then
-        knot_log_warn "Anchor Hub deskflow.pem not reachable, generating initial local TLS certificate..."
-        openssl req -x509 -nodes -days 3650 -subj "/CN=Deskflow" -newkey rsa:2048 \
-          -keyout "$tls_dir/deskflow.pem" -out "$tls_dir/deskflow.pem"
-      fi
-      chmod 600 "$tls_dir/deskflow.pem"
-    fi
+  local is_anchor=0
+  if [ -n "$anchor_host" ] && [ "$my_host" = "$anchor_host" ]; then
+    is_anchor=1
+  elif [ -n "$anchor_id" ] && [ "$my_host" = "$anchor_id" ]; then
+    is_anchor=1
   fi
-
-  local fp
-  fp="$(openssl x509 -in "$tls_dir/deskflow.pem" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-  echo "v2:sha256:$fp" > "$tls_dir/trusted-servers"
-  echo "v2:sha256:$fp" > "$tls_dir/trusted-clients"
-  chmod 600 "$tls_dir/trusted-servers" "$tls_dir/trusted-clients"
+  if ! deskflow_sync_tls_trust "$is_anchor" "$home" "$tls_dir" "${anchor_host:-desktop}" "${anchor_id:-${anchor_host:-desktop}}" "$hub_port"; then
+    knot_log_warn "Deskflow TLS trust synchronization incomplete; refusing to pin an unverified certificate."
+  fi
 
   # 6. Configure systemd user service & runner
   local systemd_dir="$home/.config/systemd/user"

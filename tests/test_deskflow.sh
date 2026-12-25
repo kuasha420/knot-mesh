@@ -293,4 +293,205 @@ flock -u 9
 exec 9>&-
 echo "  -> deskflow_set_lock flock concurrency guard debounces: OK"
 
+echo "=== [Test 6] Deskflow TLS Cert-Drift Detection, Backup & Auto-Repair ==="
+bash -n "$KNOT_ROOT/core/modules/doctor.sh"
+
+TLS_TEST_ROOT="$TMP_TEST_DIR/tls_tests"
+AUTH_PEM="$TLS_TEST_ROOT/auth.pem"
+DRIFT_PEM="$TLS_TEST_ROOT/drift.pem"
+BAD_PAYLOAD="$TLS_TEST_ROOT/bad_payload.txt"
+STRAND_HOME="$TLS_TEST_ROOT/strand_home"
+STRAND_TLS="$STRAND_HOME/.config/Deskflow/tls"
+ANCHOR_HOME="$TLS_TEST_ROOT/anchor_home"
+ANCHOR_TLS="$ANCHOR_HOME/.config/Deskflow/tls"
+mkdir -p "$TLS_TEST_ROOT" "$STRAND_TLS" "$ANCHOR_TLS"
+
+# Generate two distinct real X.509 certificates for Anchor vs drifted Strand
+openssl req -x509 -nodes -days 365 -subj "/CN=Deskflow-Anchor" -newkey rsa:2048 \
+  -keyout "$AUTH_PEM" -out "$AUTH_PEM" 2>"$TLS_TEST_ROOT/openssl_auth.log"
+openssl req -x509 -nodes -days 365 -subj "/CN=Deskflow-Drift" -newkey rsa:2048 \
+  -keyout "$DRIFT_PEM" -out "$DRIFT_PEM" 2>"$TLS_TEST_ROOT/openssl_drift.log"
+printf '<html>502 Bad Gateway</html>\n' > "$BAD_PAYLOAD"
+
+AUTH_FP="$(deskflow_cert_sha256 "$AUTH_PEM")"
+DRIFT_FP="$(deskflow_cert_sha256 "$DRIFT_PEM")"
+if [ "$AUTH_FP" = "$DRIFT_FP" ]; then
+  echo "Error: Test fixture certificates must have distinct fingerprints" >&2
+  exit 1
+fi
+
+# Mock curl to serve configurable local fixtures without network access
+MOCK_CURL_DIR="$TLS_TEST_ROOT/mock_bin"
+mkdir -p "$MOCK_CURL_DIR"
+cat << 'CURL_MOCK_EOF' > "$MOCK_CURL_DIR/curl"
+#!/usr/bin/env bash
+set -euo pipefail
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    -*) shift ;;
+    *) shift ;;
+  esac
+done
+if [ "${MOCK_CURL_MODE:-ok}" = "fail" ]; then
+  echo "curl: (7) Failed to connect" >&2
+  exit 7
+fi
+if [ "${MOCK_CURL_MODE:-ok}" = "invalid" ]; then
+  cp "$MOCK_CURL_SRC" "$out"
+  exit 0
+fi
+cp "$MOCK_CURL_SRC" "$out"
+exit 0
+CURL_MOCK_EOF
+chmod +x "$MOCK_CURL_DIR/curl"
+
+# 6a. Anchor generates cert (0600) and pins trusted-servers/trusted-clients (0600)
+deskflow_sync_tls_trust 1 "$ANCHOR_HOME" "$ANCHOR_TLS" "test-anchor" "desktop" "4242"
+ANCHOR_GEN_FP="$(deskflow_cert_sha256 "$ANCHOR_TLS/deskflow.pem")"
+test "$(stat -c '%a' "$ANCHOR_TLS/deskflow.pem")" = "600"
+test "$(stat -c '%a' "$ANCHOR_TLS/trusted-servers")" = "600"
+test "$(stat -c '%a' "$ANCHOR_TLS/trusted-clients")" = "600"
+test "$(cat "$ANCHOR_TLS/trusted-servers")" = "v2:sha256:${ANCHOR_GEN_FP}"
+test "$(cat "$ANCHOR_TLS/trusted-clients")" = "v2:sha256:${ANCHOR_GEN_FP}"
+echo "  -> Anchor cert generation & 0600 pin creation: OK"
+
+# 6b. Strand with drifted cert -> backs up drifted cert (0600), installs & pins Hub cert (0600)
+cp "$DRIFT_PEM" "$STRAND_TLS/deskflow.pem"
+chmod 644 "$STRAND_TLS/deskflow.pem"
+printf 'v2:sha256:%s\n' "$DRIFT_FP" > "$STRAND_TLS/trusted-servers"
+printf 'v2:sha256:%s\n' "$DRIFT_FP" > "$STRAND_TLS/trusted-clients"
+
+PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" \
+  deskflow_sync_tls_trust 0 "$STRAND_HOME" "$STRAND_TLS" "test-anchor" "desktop" "4242"
+
+if [ "$(deskflow_cert_sha256 "$STRAND_TLS/deskflow.pem")" != "$AUTH_FP" ]; then
+  echo "Error: Drifted strand cert was not replaced with authoritative Hub cert!" >&2
+  exit 1
+fi
+test "$(stat -c '%a' "$STRAND_TLS/deskflow.pem")" = "600"
+test "$(stat -c '%a' "$STRAND_TLS/trusted-servers")" = "600"
+test "$(stat -c '%a' "$STRAND_TLS/trusted-clients")" = "600"
+test "$(cat "$STRAND_TLS/trusted-servers")" = "v2:sha256:${AUTH_FP}"
+test "$(cat "$STRAND_TLS/trusted-clients")" = "v2:sha256:${AUTH_FP}"
+BAK_FILES=("$STRAND_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak)
+if [ ! -f "${BAK_FILES[0]}" ]; then
+  echo "Error: Drifted cert backup was not created!" >&2
+  exit 1
+fi
+test "$(stat -c '%a' "${BAK_FILES[0]}")" = "600"
+if [ "$(deskflow_cert_sha256 "${BAK_FILES[0]}")" != "$DRIFT_FP" ]; then
+  echo "Error: Backup file does not contain the original drifted certificate!" >&2
+  exit 1
+fi
+echo "  -> Strand drift detection, 0600 backup, authoritative replace & pin: OK"
+
+# 6c. Strand with already-matching cert -> zero extra backups created
+BAK_COUNT_BEFORE="$(ls -1 "$STRAND_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)"
+PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" \
+  deskflow_sync_tls_trust 0 "$STRAND_HOME" "$STRAND_TLS" "test-anchor" "desktop" "4242"
+BAK_COUNT_AFTER="$(ls -1 "$STRAND_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)"
+if [ "$BAK_COUNT_BEFORE" != "$BAK_COUNT_AFTER" ]; then
+  echo "Error: Matching strand cert should not trigger a backup!" >&2
+  exit 1
+fi
+echo "  -> Matching strand cert avoids redundant backup: OK"
+
+# 6d. Hub unreachable with drifted local cert -> returns non-zero & NEVER blindly pins drifted cert
+UNREACH_HOME="$TLS_TEST_ROOT/unreach_home"
+UNREACH_TLS="$UNREACH_HOME/.config/Deskflow/tls"
+mkdir -p "$UNREACH_TLS"
+cp "$DRIFT_PEM" "$UNREACH_TLS/deskflow.pem"
+printf 'v2:sha256:%s\n' "$AUTH_FP" > "$UNREACH_TLS/trusted-servers"
+printf 'v2:sha256:%s\n' "$AUTH_FP" > "$UNREACH_TLS/trusted-clients"
+
+set +e
+PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=fail \
+  deskflow_sync_tls_trust 0 "$UNREACH_HOME" "$UNREACH_TLS" "test-anchor" "desktop" "4242"
+unreach_rc=$?
+set -e
+if [ "$unreach_rc" -eq 0 ]; then
+  echo "Error: Unreachable Hub should return non-zero when strand cert cannot be verified!" >&2
+  exit 1
+fi
+if [ "$(cat "$UNREACH_TLS/trusted-servers")" != "v2:sha256:${AUTH_FP}" ] || [ "$(cat "$UNREACH_TLS/trusted-clients")" != "v2:sha256:${AUTH_FP}" ]; then
+  echo "Error: Unreachable Hub blindly pinned unverified local drifted cert!" >&2
+  exit 1
+fi
+if [ "$(deskflow_cert_sha256 "$UNREACH_TLS/deskflow.pem")" != "$DRIFT_FP" ]; then
+  echo "Error: Unreachable Hub unexpectedly mutated local cert!" >&2
+  exit 1
+fi
+echo "  -> Unreachable Hub refuses to blindly pin drifted cert: OK"
+
+# 6e. Hub unreachable with missing local cert -> refuses to generate unverified self-signed cert
+MISSING_HOME="$TLS_TEST_ROOT/missing_home"
+MISSING_TLS="$MISSING_HOME/.config/Deskflow/tls"
+mkdir -p "$MISSING_TLS"
+set +e
+PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=fail \
+  deskflow_sync_tls_trust 0 "$MISSING_HOME" "$MISSING_TLS" "test-anchor" "desktop" "4242"
+miss_rc=$?
+set -e
+if [ "$miss_rc" -eq 0 ] || [ -f "$MISSING_TLS/deskflow.pem" ] || [ -f "$MISSING_TLS/trusted-servers" ]; then
+  echo "Error: Missing cert with unreachable Hub should not generate or pin an unverified cert!" >&2
+  exit 1
+fi
+echo "  -> Unreachable Hub with missing cert refuses self-signed generation: OK"
+
+# 6f. Invalid non-X.509 payload from Hub -> rejected cleanly, local state untouched
+set +e
+PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=invalid MOCK_CURL_SRC="$BAD_PAYLOAD" \
+  deskflow_sync_tls_trust 0 "$UNREACH_HOME" "$UNREACH_TLS" "test-anchor" "desktop" "4242"
+bad_rc=$?
+set -e
+if [ "$bad_rc" -eq 0 ]; then
+  echo "Error: Non-X.509 Hub payload should have been rejected!" >&2
+  exit 1
+fi
+if [ "$(cat "$UNREACH_TLS/trusted-servers")" != "v2:sha256:${AUTH_FP}" ]; then
+  echo "Error: Invalid Hub payload mutated trusted-servers!" >&2
+  exit 1
+fi
+echo "  -> Invalid Hub payload rejected cleanly: OK"
+
+echo "=== [Test 7] doctor_check_local Cert-Drift Detection ==="
+DOC_HOME="$TLS_TEST_ROOT/doc_home"
+DOC_TLS="$DOC_HOME/.config/Deskflow/tls"
+mkdir -p "$DOC_TLS" "$DOC_HOME/.config/knot/swarms/testswarm/nodes" "$DOC_HOME/.local/state/knot"
+echo "testswarm" > "$DOC_HOME/.local/state/knot/active_swarm"
+cat << 'DOC_SWARM_EOF' > "$DOC_HOME/.config/knot/swarms/testswarm/swarm.conf"
+SWARM_ID="testswarm"
+ANCHOR_ID="desktop"
+ANCHOR_HOST="test-anchor"
+HUB_PORT=4242
+DOC_SWARM_EOF
+cp "$DRIFT_PEM" "$DOC_TLS/deskflow.pem"
+printf 'v2:sha256:%s\n' "$DRIFT_FP" > "$DOC_TLS/trusted-servers"
+
+source "$KNOT_ROOT/core/modules/doctor.sh"
+set +e
+DOC_DRIFT_OUT="$(HOME="$DOC_HOME" KNOT_NODE_ID="laptop" PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" doctor_check_local 2>&1)"
+doc_drift_rc=$?
+set -e
+if [ "$doc_drift_rc" -eq 0 ] || ! echo "$DOC_DRIFT_OUT" | grep -q "DRIFT detected"; then
+  echo "Error: doctor_check_local failed to flag drifted Deskflow TLS certificate!" >&2
+  echo "$DOC_DRIFT_OUT" >&2
+  exit 1
+fi
+echo "  -> doctor_check_local flags cert drift against Anchor Hub: OK"
+
+cp "$AUTH_PEM" "$DOC_TLS/deskflow.pem"
+printf 'v2:sha256:%s\n' "$AUTH_FP" > "$DOC_TLS/trusted-servers"
+set +e
+DOC_OK_OUT="$(HOME="$DOC_HOME" KNOT_NODE_ID="laptop" PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" doctor_check_local 2>&1)"
+set -e
+if ! echo "$DOC_OK_OUT" | grep -q "matches authoritative Anchor Hub"; then
+  echo "Error: doctor_check_local did not confirm aligned Deskflow TLS certificate!" >&2
+  echo "$DOC_OK_OUT" >&2
+  exit 1
+fi
+echo "  -> doctor_check_local confirms aligned cert matches Anchor Hub: OK"
+
 echo "=== [✓] ALL DESKFLOW COMPILER & CLIENT RUNNER TESTS PASSED! ==="

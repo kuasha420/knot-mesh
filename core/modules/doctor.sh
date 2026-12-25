@@ -11,6 +11,9 @@ source "$KNOT_ROOT/core/lib.sh"
 if [ -f "$KNOT_ROOT/core/modules/antigravity.sh" ]; then
   source "$KNOT_ROOT/core/modules/antigravity.sh"
 fi
+if [ -f "$KNOT_ROOT/core/modules/deskflow.sh" ]; then
+  source "$KNOT_ROOT/core/modules/deskflow.sh"
+fi
 
 # Format helpers
 doc_ok()   { echo -e "  ${C_GREEN}[✓] PASS${C_RESET} $*"; }
@@ -242,12 +245,28 @@ doctor_check_local() {
   # 4. Deskflow TLS & Fingerprint Trust
   echo -e "\n${C_BOLD}[TLS Certificates & Security]${C_RESET}"
   local tls_dir="$HOME/.config/Deskflow/tls"
+  local hub_port="4242"
+  local h_cfg=""
+  if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
+    h_cfg="/etc/knot/swarms.d/${active_swarm}.conf"
+  elif [ -r "$HOME/.config/knot/swarms/${active_swarm}/swarm.conf" ]; then
+    h_cfg="$HOME/.config/knot/swarms/${active_swarm}/swarm.conf"
+  fi
+  if [ -n "$h_cfg" ]; then
+    local parsed_port=""
+    parsed_port="$(awk -F= '/^HUB_PORT=/ {gsub(/[^0-9]/, "", $2); print $2}' "$h_cfg" | tail -n1)"
+    if [ -n "$parsed_port" ]; then
+      hub_port="$parsed_port"
+    fi
+  fi
+
+  local fp=""
   if [ -f "$tls_dir/deskflow.pem" ]; then
     doc_ok "TLS certificate present: $tls_dir/deskflow.pem"
-    local fp=""
-    local fp_probe=""
-    if fp_probe="$(openssl x509 -in "$tls_dir/deskflow.pem" -noout -fingerprint -sha256 2>&1)"; then
-      fp="$(echo "$fp_probe" | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+    if ! fp="$(deskflow_cert_sha256 "$tls_dir/deskflow.pem")"; then
+      doc_fail "Local Deskflow TLS certificate is unreadable or invalid X.509: $tls_dir/deskflow.pem"
+      failures=$((failures + 1))
+      fp=""
     fi
     if [ -n "$fp" ]; then
       if [ -f "$tls_dir/trusted-servers" ] && grep -q "$fp" "$tls_dir/trusted-servers"; then
@@ -260,6 +279,29 @@ doctor_check_local() {
   else
     doc_fail "Missing Deskflow TLS certificate at $tls_dir/deskflow.pem"
     failures=$((failures + 1))
+  fi
+
+  if [ $is_anchor -eq 0 ]; then
+    local tmp_auth_pem=""
+    tmp_auth_pem="$(mktemp)"
+    if deskflow_fetch_anchor_cert "${anchor_host:-desktop}" "${anchor_id:-${anchor_host:-desktop}}" "$hub_port" "$tmp_auth_pem"; then
+      local auth_fp=""
+      auth_fp="$(deskflow_cert_sha256 "$tmp_auth_pem")"
+      rm -f "$tmp_auth_pem"
+      if [ -z "$fp" ]; then
+        doc_fail "Authoritative Anchor Hub TLS certificate available (${auth_fp:0:12}...) — run 'knot doctor --fix' to install"
+        failures=$((failures + 1))
+      elif [ "$fp" = "$auth_fp" ]; then
+        doc_ok "Local TLS certificate matches authoritative Anchor Hub (${auth_fp:0:12}...)"
+      else
+        doc_fail "Deskflow TLS certificate DRIFT detected (local: ${fp:0:12}..., Anchor Hub: ${auth_fp:0:12}...) — run 'knot doctor --fix' to repair"
+        failures=$((failures + 1))
+      fi
+    else
+      rm -f "$tmp_auth_pem"
+      doc_warn "Unable to reach Anchor Hub (${anchor_host:-desktop}:${hub_port}) to verify local TLS certificate fingerprint"
+      warnings=$((warnings + 1))
+    fi
   fi
 
   # 5. Firewall & Mesh Ports
@@ -972,45 +1014,26 @@ doctor_repair_local() {
     flatpak permission-set kde-authorized remote-desktop deskflow-core yes
   fi
 
-  # 4. Deskflow TLS sync
+  # 4. Deskflow TLS sync (authoritative fingerprint verification & drift repair)
   local cfg_dir="$HOME/.config/Deskflow"
   local tls_dir="$cfg_dir/tls"
-  mkdir -p "$tls_dir"
-  chmod 700 "$tls_dir"
+  local h_port="4242"
+  local h_cfg=""
+  if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
+    h_cfg="/etc/knot/swarms.d/${active_swarm}.conf"
+  elif [ -r "$user_home/.config/knot/swarms/${active_swarm}/swarm.conf" ]; then
+    h_cfg="$user_home/.config/knot/swarms/${active_swarm}/swarm.conf"
+  fi
+  if [ -n "$h_cfg" ]; then
+    local parsed_port=""
+    parsed_port="$(awk -F= '/^HUB_PORT=/ {gsub(/[^0-9]/, "", $2); print $2}' "$h_cfg" | tail -n1)"
+    if [ -n "$parsed_port" ]; then
+      h_port="$parsed_port"
+    fi
+  fi
 
-  if [ $is_anchor -eq 1 ]; then
-    if [ ! -f "$tls_dir/deskflow.pem" ]; then
-      knot_log_info "Generating Anchor Deskflow TLS certificate..."
-      openssl req -x509 -nodes -days 3650 -subj "/CN=Deskflow" -newkey rsa:2048 \
-        -keyout "$tls_dir/deskflow.pem" -out "$tls_dir/deskflow.pem"
-      chmod 600 "$tls_dir/deskflow.pem"
-    fi
-    local fp
-    fp="$(openssl x509 -in "$tls_dir/deskflow.pem" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-    echo "v2:sha256:$fp" > "$tls_dir/trusted-servers"
-    echo "v2:sha256:$fp" > "$tls_dir/trusted-clients"
-    chmod 600 "$tls_dir/trusted-servers" "$tls_dir/trusted-clients"
-  else
-    if [ ! -f "$tls_dir/deskflow.pem" ]; then
-      knot_log_info "Syncing TLS certificate and fingerprints from Anchor..."
-      local hub_addr="${anchor_host:-desktop}"
-      local h_port="4242"
-      if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
-        h_port="$(awk -F= '/HUB_PORT=/ {gsub(/[^0-9]/, "", $2); print $2}' "/etc/knot/swarms.d/${active_swarm}.conf")"
-      fi
-      local curl_out=""
-      if curl_out="$(curl -kfsSL "https://${hub_addr}:${h_port:-4242}/dist/deskflow.pem" -o "$tls_dir/deskflow.pem" 2>&1)"; then
-        chmod 600 "$tls_dir/deskflow.pem"
-      fi
-    fi
-    if [ -f "$tls_dir/deskflow.pem" ]; then
-      chmod 600 "$tls_dir/deskflow.pem"
-      local fp
-      fp="$(openssl x509 -in "$tls_dir/deskflow.pem" -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-      echo "v2:sha256:$fp" > "$tls_dir/trusted-servers"
-      echo "v2:sha256:$fp" > "$tls_dir/trusted-clients"
-      chmod 600 "$tls_dir/trusted-servers" "$tls_dir/trusted-clients"
-    fi
+  if ! deskflow_sync_tls_trust "$is_anchor" "$user_home" "$tls_dir" "${anchor_host:-desktop}" "${anchor_id:-${anchor_host:-desktop}}" "$h_port"; then
+    knot_log_warn "Deskflow TLS trust verification/repair incomplete; refused to blindly pin an unverified local certificate."
   fi
 
   # 5. Service & Client Runner Reconciliation
