@@ -14,6 +14,9 @@ node_modules/
 target/
 src-tauri/target/
 src-tauri/gen/
+labs/kafe/web/dist/
+labs/kafe/web/node_modules/
+labs/kafe/src-tauri/gen/schemas/
 
 # Local Swarm Profiles & Registries (Keep examples only)
 swarms.d/*.conf
@@ -35,6 +38,9 @@ local/
 .env.*
 local-override.sh
 
-# Agent Workspace Artifacts Bridge
+# Agent Workspace & Harness Runtime Artifacts
 .agents/artifacts
 .agents/teamwork/
+.agyis/
+.psl/
+scratch/
