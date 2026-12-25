@@ -454,7 +454,7 @@ council_reply() {
   local ev_hub="${KNOT_HUB_URL:-}"
   if [ -n "$ev_hub" ] && command -v curl >/dev/null; then
     local curl_out=""
-    if ! curl_out="$(curl -k -sS -X POST "$ev_hub/strand/event" -H "Content-Type: application/json" -d "{\"run_id\":\"$run_id\",\"node_id\":\"$node\",\"event\":\"ACK\",\"details\":{\"status\":\"$status\"}}" 2>&1)"; then
+    if ! curl_out="$(knot_curl_hub -sS -X POST "$ev_hub/strand/event" -H "Content-Type: application/json" -d "{\"run_id\":\"$run_id\",\"node_id\":\"$node\",\"event\":\"ACK\",\"details\":{\"status\":\"$status\"}}" 2>&1)"; then
       knot_log_warn "Notice: Event bus notification skipped: $curl_out"
     fi
   fi

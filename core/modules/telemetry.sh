@@ -152,11 +152,16 @@ telemetry_ledger_generate() {
   local hub_nodes_json="{}"
   if [ -n "$hub_url" ]; then
     local curl_out=""
-    if curl_out="$(python3 -c '
-import urllib.request, ssl, sys, json
+    if curl_out="$(python3 - "$KNOT_ROOT" "$hub_url" << 'PYEOF'
+import json, sys, urllib.request
+knot_root, hub_url = sys.argv[1:3]
+if knot_root not in sys.path:
+    sys.path.insert(0, knot_root)
+from core.hub.tls import build_hub_ssl_context
 try:
-    ctx = ssl._create_unverified_context()
-    req = urllib.request.Request("'"$hub_url"'/nodes", headers={"Accept": "application/json"})
+    url = f"{hub_url.rstrip('/')}/nodes"
+    ctx = build_hub_ssl_context(hub_url) if url.startswith("https://") else None
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=2.0, context=ctx) as r:
         raw = json.loads(r.read().decode("utf-8"))
         res = {n.get("id"): n for n in raw if isinstance(n, dict) and "id" in n}
@@ -164,7 +169,8 @@ try:
 except Exception as _err:
     sys.stderr.write(f"Notice: [telemetry] Hub nodes query exception: {_err}\n")
     print("{}")
-' )"; then
+PYEOF
+)"; then
       hub_nodes_json="$curl_out"
     fi
   fi

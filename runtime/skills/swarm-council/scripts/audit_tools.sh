@@ -47,7 +47,8 @@ audit_results+="\"nodes\":{"
 node_count=${#nodes[@]}
 idx=0
 
-sync_settings_cmd="python3 -c 'import json, os; p1=os.path.expanduser(\"~/.gemini/config/config.json\"); p2=os.path.expanduser(\"~/.gemini/antigravity-cli/settings.json\"); [json.dump((lambda d: (d.setdefault(\"userSettings\",{}).update({\"useAiCredits\":False,\"useG1Credits\":False,\"themeMode\":\"THEME_MODE_DARK\"}), d)[1])(json.load(open(p1))), open(p1,\"w\"), indent=2) for _ in [1] if os.path.exists(p1)]; [json.dump((lambda d: (d.update({\"useAiCredits\":False,\"useG1Credits\":False,\"accepted_latest_terms_of_service\":True,\"theme\":\"dark\",\"theme_mode\":\"THEME_MODE_DARK\"}), d)[1])(json.load(open(p2))), open(p2,\"w\"), indent=2) for _ in [1] if os.path.exists(p2)]'"
+sync_settings_py='import json, os; p1=os.path.expanduser("~/.gemini/config/config.json"); p2=os.path.expanduser("~/.gemini/antigravity-cli/settings.json"); [json.dump((lambda d: (d.setdefault("userSettings",{}).update({"useAiCredits":False,"useG1Credits":False,"themeMode":"THEME_MODE_DARK"}), d)[1])(json.load(open(p1))), open(p1,"w"), indent=2) for _ in [1] if os.path.exists(p1)]; [json.dump((lambda d: (d.update({"useAiCredits":False,"useG1Credits":False,"accepted_latest_terms_of_service":True,"theme":"dark","theme_mode":"THEME_MODE_DARK"}), d)[1])(json.load(open(p2))), open(p2,"w"), indent=2) for _ in [1] if os.path.exists(p2)]'
+sync_settings_remote_cmd="python3 -c '$sync_settings_py'"
 
 cur_host="$(uname -n | cut -d. -f1)"
 for node in "${nodes[@]}"; do
@@ -76,7 +77,7 @@ for node in "${nodes[@]}"; do
       fi
     fi
     sync_err=""
-    if ! sync_err="$(eval "$sync_settings_cmd" 2>&1)"; then
+    if ! sync_err="$(python3 -c "$sync_settings_py" 2>&1)"; then
       status="DEGRADED"
     fi
 
@@ -96,7 +97,7 @@ for node in "${nodes[@]}"; do
     fi
   else
     r_sync_err=""
-    if ! r_sync_err="$("$KNOT_BIN" exec "$node" "$sync_settings_cmd" 2>&1)"; then
+    if ! r_sync_err="$("$KNOT_BIN" exec "$node" "$sync_settings_remote_cmd" 2>&1)"; then
       status="DEGRADED"
     fi
 

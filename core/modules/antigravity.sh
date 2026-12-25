@@ -384,25 +384,31 @@ antigravity_get_hub_telemetry() {
 
   local hub_url="${KNOT_HUB_URL:-https://127.0.0.1:4242}"
   local rest_out=""
-  if rest_out="$(python3 -c "
-import urllib.request, ssl, json, sys
+  if rest_out="$(python3 - "$KNOT_ROOT" "$hub_url" "$target_id" "$target_host" << 'PYEOF' 2>&1
+import json, sys, urllib.request
+knot_root, hub_url, target_id, target_host = sys.argv[1:5]
+if knot_root not in sys.path:
+    sys.path.insert(0, knot_root)
+from core.hub.tls import build_hub_ssl_context
 try:
-    ctx = ssl._create_unverified_context()
-    req = urllib.request.Request('$hub_url/nodes', headers={'Accept': 'application/json'})
+    url = f"{hub_url.rstrip('/')}/nodes"
+    ctx = build_hub_ssl_context(hub_url) if url.startswith("https://") else None
+    req = urllib.request.Request(url, headers={"Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=1.5, context=ctx) as r:
-        nodes = json.loads(r.read().decode('utf-8'))
+        nodes = json.loads(r.read().decode("utf-8"))
         for n in nodes:
-            if n.get('id') == '$target_id' or n.get('hostname') == '$target_host':
-                v = n.get('agy_version') or ''
-                a = n.get('agy_auth') or ''
-                s = n.get('status') or ''
-                h = n.get('last_heartbeat') or 0
-                print(f'{v}|{a}|{s}|{h}')
+            if n.get("id") == target_id or n.get("hostname") == target_host:
+                v = n.get("agy_version") or ""
+                a = n.get("agy_auth") or ""
+                s = n.get("status") or ""
+                h = n.get("last_heartbeat") or 0
+                print(f"{v}|{a}|{s}|{h}")
                 sys.exit(0)
 except Exception as e:
-    sys.stderr.write(f'Notice: Hub probe failed: {e}\n')
+    sys.stderr.write(f"Notice: Hub probe failed: {e}\n")
 sys.exit(1)
-" 2>&1)"; then
+PYEOF
+)"; then
     if [ -n "$rest_out" ]; then
       echo "$rest_out"
       return 0

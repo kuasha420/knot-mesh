@@ -499,7 +499,7 @@ except sqlite3.Error as e:
     local hub_url=""
     if hub_url="$(hub_resolve_url)" && [ -n "$hub_url" ]; then
       local hub_rm_out="" hub_rm_rc=0
-      hub_rm_out="$(curl -k -sS -f --connect-timeout 2 -X POST -H "Content-Type: application/json" \
+      hub_rm_out="$(knot_curl_hub -sS -f --connect-timeout 2 -X POST -H "Content-Type: application/json" \
         -d "{\"node_id\":\"${node_id}\"}" "$hub_url/nodes/remove" 2>&1)" || hub_rm_rc=$?
       if [ $hub_rm_rc -ne 0 ]; then
         knot_log_warn "Notice: Hub /nodes/remove returned exit code $hub_rm_rc (Hub may be offline): $hub_rm_out"

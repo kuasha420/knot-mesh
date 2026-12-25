@@ -24,7 +24,18 @@ import http.client
 from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional, Tuple
 
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+try:
+    from core.hub.tls import build_hub_ssl_context
+except ImportError:
+    from tls import build_hub_ssl_context
+
 DEFAULT_HUB_URL = os.environ.get("KNOT_HUB_URL", "https://127.0.0.1:4242")
+DEFAULT_ANCHOR_MODEL = os.environ.get("KNOT_ANCHOR_MODEL", "gemini-4-neon-high")
+DEFAULT_STRAND_MODEL = os.environ.get("KNOT_STRAND_MODEL", "gemini-helium-high")
 
 # ANSI Color Codes
 C_RESET = "\033[0m"
@@ -44,13 +55,34 @@ C_RED = "\033[31m"
 C_BRED = "\033[1;31m"
 C_REV = "\033[7m"
 
-NODE_ROLES = {
-    "desktop": ("Anchor Workstation", "🟣"),
-    "laptop": ("Worker Alpha / CUDA", "🟢"),
-    "rog-ally": ("Worker Beta / Handheld", "🔴"),
-    "steamdeck": ("Worker Gamma / Handheld", "🎮"),
+ROLE_ICONS = {
     "anchor": ("Anchor Workstation", "🟣"),
+    "coordinator": ("Anchor Coordinator", "🟣"),
+    "compute": ("Compute Strand", "🟢"),
+    "worker": ("Compute Strand", "🟢"),
+    "handheld": ("Handheld Strand", "🎮"),
+    "strand": ("Mesh Strand", "🛰️"),
 }
+
+
+def resolve_node_role_badge(node: Dict[str, Any]) -> Tuple[str, str]:
+    """Derive a role description and icon dynamically from node metadata."""
+    role = str(node.get("role") or "").strip().lower()
+    if role in ROLE_ICONS:
+        return ROLE_ICONS[role]
+    caps = node.get("capabilities") or []
+    if isinstance(caps, list):
+        cap_set = {str(c).lower() for c in caps}
+        if "anchor" in cap_set:
+            return ROLE_ICONS["anchor"]
+        if "handheld" in cap_set or "embedded_gamepad" in cap_set:
+            return ROLE_ICONS["handheld"]
+        if "cuda" in cap_set or "gpu" in cap_set:
+            return ("Compute Strand / GPU", "🟢")
+    nid = str(node.get("id") or node.get("node_id") or "").lower()
+    if nid in ROLE_ICONS:
+        return ROLE_ICONS[nid]
+    return ROLE_ICONS["strand"]
 
 ANSI_ESCAPE_RE = re.compile(r'\x1b\[[0-9;]*[a-zA-Z]')
 
@@ -76,31 +108,7 @@ def try_hub_request(path: str, hub_url: str = DEFAULT_HUB_URL, timeout: float = 
 
     ctx: Optional[ssl.SSLContext] = None
     if url.startswith("https://"):
-        ctx = ssl.create_default_context()
-        hub_ca = os.path.expanduser("~/.config/knot/tls/hub.crt")
-        if not os.path.exists(hub_ca):
-            hub_ca = "/etc/knot/tls/hub.crt"
-
-        ca_loaded = False
-        if os.path.exists(hub_ca):
-            try:
-                ctx.load_verify_locations(cafile=hub_ca)
-                ca_loaded = True
-            except (ssl.SSLError, OSError) as e:
-                if os.environ.get("KNOT_DEBUG"):
-                    sys.stderr.write(f"[DEBUG] Failed to load Hub CA cert ({hub_ca}): {e}\n")
-
-        allow_insecure = (
-            os.environ.get("KNOT_INSECURE_TLS", "").lower() in ("1", "true", "yes")
-            or os.environ.get("KNOT_SKIP_TLS_VERIFY", "").lower() in ("1", "true", "yes")
-        )
-        if allow_insecure:
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-        elif not ca_loaded:
-            if any(h in hub_url for h in ("127.0.0.1", "localhost", "::1")):
-                ctx.check_hostname = False
-                ctx.verify_mode = ssl.CERT_NONE
+        ctx = build_hub_ssl_context(hub_url)
 
     try:
         kwargs: Dict[str, Any] = {"timeout": timeout}
@@ -286,8 +294,6 @@ class QuotaDataAggregator:
         seen = set()
         nodes: List[Dict[str, Any]] = []
 
-        # Standard known nodes if manifests not yet scanned
-        default_node_ids = ["desktop", "laptop", "rog-ally", "steamdeck"]
         for fn in node_files:
             try:
                 with open(fn, "r", encoding="utf-8") as f:
@@ -295,18 +301,22 @@ class QuotaDataAggregator:
                     nid = d.get("id")
                     if nid and nid not in seen:
                         seen.add(nid)
+                        role = str(d.get("role") or "strand").lower()
+                        default_model = DEFAULT_ANCHOR_MODEL if role == "anchor" else DEFAULT_STRAND_MODEL
                         nodes.append({
                             "id": nid,
                             "hostname": d.get("hostname", nid),
+                            "role": role,
+                            "capabilities": d.get("capabilities", []),
                             "status": "ONLINE",
                             "ip": d.get("ip_hint", "127.0.0.1"),
-                            "selected_model": "gemini-3.8-flash-high" if "deck" in nid or "ally" in nid else "gemini-3.1-pro-high",
+                            "selected_model": d.get("selected_model") or default_model,
                             "quota_5h_gemini": 1.0,
                             "quota_weekly_gemini": 1.0,
                             "quota_data": {
                                 "gemini_5h_reset_in": "Ready",
                                 "gemini_weekly_reset_in": "in 5d 18h",
-                                "account": {"email": "operator@knot.mesh", "subscription": "Google AI Pro"},
+                                "account": {"email": "operator@knot.mesh", "subscription": "Google AI Ultra"},
                             },
                         })
             except (json.JSONDecodeError, OSError) as e:
@@ -314,21 +324,27 @@ class QuotaDataAggregator:
                     sys.stderr.write(f"[DEBUG] Failed to parse node manifest {fn}: {e}\n")
 
         if not nodes:
-            for def_id in default_node_ids:
+            local_id = os.environ.get("KNOT_NODE_ID", "").strip() or "anchor"
+            fallback_specs = [
+                (local_id, "anchor", "ONLINE", DEFAULT_ANCHOR_MODEL, 1.0),
+                ("strand-1", "strand", "STANDBY", DEFAULT_STRAND_MODEL, 1.0),
+            ]
+            for def_id, def_role, def_status, def_model, def_5h in fallback_specs:
                 if def_id not in seen:
                     seen.add(def_id)
                     nodes.append({
                         "id": def_id,
                         "hostname": def_id,
-                        "status": "ONLINE" if def_id in ("desktop", "laptop") else "STANDBY",
+                        "role": def_role,
+                        "status": def_status,
                         "ip": "127.0.0.1",
-                        "selected_model": "gemini-3.8-flash-high" if def_id in ("laptop", "steamdeck", "rog-ally") else "gemini-3.1-pro-high",
-                        "quota_5h_gemini": 0.85 if def_id == "laptop" else 1.0,
+                        "selected_model": def_model,
+                        "quota_5h_gemini": def_5h,
                         "quota_weekly_gemini": 1.0,
                         "quota_data": {
-                            "gemini_5h_reset_in": "in 1h 42m",
+                            "gemini_5h_reset_in": "Ready",
                             "gemini_weekly_reset_in": "in 5d 18h",
-                            "account": {"email": "operator@knot.mesh", "subscription": "Google AI Pro"},
+                            "account": {"email": "operator@knot.mesh", "subscription": "Google AI Ultra"},
                         },
                     })
 
@@ -372,12 +388,12 @@ class LimitVisualizerRenderer:
 
         for n in nodes:
             nid = n.get("id") or n.get("node_id", "unknown")
-            role_desc, icon = NODE_ROLES.get(nid, ("Compute Strand", "🛰️"))
+            role_desc, icon = resolve_node_role_badge(n)
             status = n.get("status", "ONLINE")
             is_offline = (status == "OFFLINE")
 
             status_str = f"{C_BGREEN}ONLINE{C_RESET}" if not is_offline else f"{C_BRED}OFFLINE{C_RESET}"
-            model_name = n.get("selected_model") or "gemini-3.8-flash-high"
+            model_name = n.get("selected_model") or DEFAULT_STRAND_MODEL
 
             # Quota info
             qdata = n.get("quota_data") or {}
@@ -457,14 +473,14 @@ class LimitVisualizerRenderer:
 
         for n in nodes:
             nid = n.get("id") or n.get("node_id", "unknown")
-            role_desc, icon = NODE_ROLES.get(nid, ("Worker Strand", "🛰️"))
+            role_desc, icon = resolve_node_role_badge(n)
             status = n.get("status", "ONLINE")
             is_offline = (status == "OFFLINE")
 
             status_icon = "●" if not is_offline else "○"
             status_color = C_BGREEN if not is_offline else C_BRED
 
-            model_name = n.get("selected_model") or "gemini-3.8-flash"
+            model_name = n.get("selected_model") or DEFAULT_STRAND_MODEL
 
             qdata = n.get("quota_data") or {}
             if isinstance(qdata, str):

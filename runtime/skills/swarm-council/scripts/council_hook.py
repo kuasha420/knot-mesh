@@ -48,7 +48,8 @@ def main():
             raw_input = sys.stdin.read()
             if raw_input.strip():
                 payload = json.loads(raw_input)
-    except Exception:
+    except (json.JSONDecodeError, OSError, ValueError) as err:
+        sys.stderr.write(f"Notice: [council_hook] Failed to parse stdin payload: {err}\n")
         payload = {}
 
     # 2. Strict Arena Isolation Check:
@@ -70,7 +71,8 @@ def main():
     try:
         from resolve_node import resolve_local_node_id
         default_node = resolve_local_node_id()
-    except Exception:
+    except (ImportError, OSError, RuntimeError) as err:
+        sys.stderr.write(f"Notice: [council_hook] Node ID resolution fallback to localhost: {err}\n")
         default_node = "localhost"
     node_id = os.environ.get("KNOT_NODE_ID", default_node)
     peers = os.environ.get("KNOT_PEERS", "")

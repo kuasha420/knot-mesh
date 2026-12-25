@@ -5,12 +5,13 @@ Manages persistent self-signed TLS certificates for Knot Hub and extracts
 cryptographic SHA-256 fingerprints for pinned client handshakes.
 """
 
-import os
-import sys
 import base64
 import hashlib
+import os
 import socket
+import ssl
 import subprocess
+import sys
 import tempfile
 from typing import Dict, List, Optional, Tuple
 
@@ -90,7 +91,8 @@ prompt = no
 CN = Knot Swarm Hub
 
 [v3_req]
-keyUsage = critical, digitalSignature, keyEncipherment
+basicConstraints = critical, CA:TRUE
+keyUsage = critical, digitalSignature, keyEncipherment, keyCertSign
 extendedKeyUsage = serverAuth
 subjectAltName = {san_str}
 """
@@ -182,6 +184,64 @@ def ensure_hub_tls(custom_dir: Optional[str] = None) -> Dict[str, str]:
         "fingerprint": fp,
         "fingerprint_short": fp_short,
     }
+
+
+def resolve_hub_cert_path() -> Optional[str]:
+    """Locate the pinned Knot Hub CA/server certificate if present and readable."""
+    env_cert = os.environ.get("KNOT_HUB_CERT", "").strip()
+    candidates = []
+    if env_cert:
+        candidates.append(os.path.expanduser(env_cert))
+    user_home = os.environ.get("HOME", os.path.expanduser("~"))
+    candidates.append(os.path.join(user_home, ".config", "knot", "tls", "hub.crt"))
+    candidates.append("/etc/knot/tls/hub.crt")
+
+    for path in candidates:
+        if path and os.path.isfile(path) and os.access(path, os.R_OK):
+            return path
+    return None
+
+
+def build_hub_ssl_context(hub_url: str) -> ssl.SSLContext:
+    """
+    Build an SSLContext for Knot Hub HTTPS calls using the local pinned hub.crt.
+    Clears VERIFY_X509_STRICT when present for OpenSSL 3.x compatibility with
+    existing self-signed leaf certificates on live mesh nodes.
+    Only disables verification when KNOT_INSECURE_TLS=1 or no hub.crt exists,
+    always emitting an explicit stderr diagnostic notice.
+    """
+    ctx = ssl.create_default_context()
+    allow_insecure = (
+        os.environ.get("KNOT_INSECURE_TLS", "").strip().lower() in ("1", "true", "yes")
+        or os.environ.get("KNOT_SKIP_TLS_VERIFY", "").strip().lower() in ("1", "true", "yes")
+    )
+    if allow_insecure:
+        sys.stderr.write(
+            f"Notice: [tls] TLS verification disabled via KNOT_INSECURE_TLS for {hub_url}\n"
+        )
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        return ctx
+
+    hub_ca = resolve_hub_cert_path()
+    if hub_ca:
+        try:
+            ctx.load_verify_locations(cafile=hub_ca)
+            if hasattr(ssl, "VERIFY_X509_STRICT"):
+                ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+            return ctx
+        except (ssl.SSLError, OSError) as err:
+            sys.stderr.write(
+                f"Notice: [tls] Failed to load Hub CA certificate '{hub_ca}' for {hub_url}: {err}\n"
+            )
+
+    sys.stderr.write(
+        f"Notice: [tls] Hub CA certificate not found (~/.config/knot/tls/hub.crt or /etc/knot/tls/hub.crt); "
+        f"falling back to unverified TLS for {hub_url}\n"
+    )
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
 
 
 if __name__ == "__main__":

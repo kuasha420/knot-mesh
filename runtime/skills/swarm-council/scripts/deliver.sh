@@ -129,7 +129,25 @@ if [ -d "$PROJECT_DIR" ]; then
 fi
 
 if [ -n "${KNOT_HUB_URL:-}" ] && command -v curl >/dev/null; then
-  curl -k -sS -o /dev/null -X POST "$KNOT_HUB_URL/strand/event" -H "Content-Type: application/json" -d "{\"run_id\":\"RUN_ID_PLACEHOLDER\",\"node_id\":\"NODE_ID_PLACEHOLDER\",\"event\":\"TURN_START\",\"details\":{\"mode\":\"mission\"}}" 2>&1 || echo "Notice: event bus report error" >&2
+  _hub_ca=""
+  if [ -n "${KNOT_HUB_CERT:-}" ] && [ -r "${KNOT_HUB_CERT}" ]; then
+    _hub_ca="${KNOT_HUB_CERT}"
+  elif [ -r "$HOME/.config/knot/tls/hub.crt" ]; then
+    _hub_ca="$HOME/.config/knot/tls/hub.crt"
+  elif [ -r "/etc/knot/tls/hub.crt" ]; then
+    _hub_ca="/etc/knot/tls/hub.crt"
+  fi
+  _curl_tls_args=()
+  if [ "${KNOT_INSECURE_TLS:-0}" = "1" ]; then
+    echo "Notice: [tls] Event bus TLS verification disabled via KNOT_INSECURE_TLS" >&2
+    _curl_tls_args=(-k)
+  elif [ -n "$_hub_ca" ]; then
+    _curl_tls_args=(--cacert "$_hub_ca")
+  else
+    echo "Notice: [tls] Hub CA cert not found; falling back to unverified TLS for event bus" >&2
+    _curl_tls_args=(-k)
+  fi
+  curl "${_curl_tls_args[@]}" -sS -o /dev/null -X POST "$KNOT_HUB_URL/strand/event" -H "Content-Type: application/json" -d "{\"run_id\":\"RUN_ID_PLACEHOLDER\",\"node_id\":\"NODE_ID_PLACEHOLDER\",\"event\":\"TURN_START\",\"details\":{\"mode\":\"mission\"}}" 2>&1 || echo "Notice: event bus report error" >&2
 fi
 
 if [ "${1:-}" = "--headless" ] || [ "${1:-}" = "-p" ]; then

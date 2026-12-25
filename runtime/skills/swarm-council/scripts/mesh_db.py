@@ -17,6 +17,16 @@ import urllib.error
 import urllib.request
 import uuid
 
+_SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+_REPO_ROOT = os.path.abspath(os.path.join(_SCRIPT_DIR, "../../../.."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+try:
+    from core.hub.tls import build_hub_ssl_context
+except ImportError:
+    build_hub_ssl_context = None
+
 DEFAULT_DB_PATH = os.path.expanduser("~/.config/knot/council.db")
 
 
@@ -94,17 +104,32 @@ def try_hub_request(method: str, path: str, payload: dict = None, timeout: float
 
     data = json.dumps(payload).encode("utf-8") if payload else None
     headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
 
     for hub_url in urls:
         url = f"{hub_url}{path}"
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        ctx = None
+        if url.startswith("https://"):
+            if build_hub_ssl_context is not None:
+                ctx = build_hub_ssl_context(hub_url)
+            else:
+                ctx = ssl.create_default_context()
+                hub_ca = os.path.expanduser("~/.config/knot/tls/hub.crt")
+                if not os.path.isfile(hub_ca):
+                    hub_ca = "/etc/knot/tls/hub.crt"
+                if os.path.isfile(hub_ca):
+                    ctx.load_verify_locations(cafile=hub_ca)
+                    if hasattr(ssl, "VERIFY_X509_STRICT"):
+                        ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+                else:
+                    sys.stderr.write(f"Notice: [mesh_db] Hub CA cert not found; using unverified TLS for {hub_url}\n")
+                    ctx.check_hostname = False
+                    ctx.verify_mode = ssl.CERT_NONE
         try:
             with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
                 return json.loads(resp.read().decode("utf-8"))
-        except Exception:
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, OSError, ssl.SSLError) as err:
+            sys.stderr.write(f"Notice: [mesh_db] Hub request {method} {url} failed: {err}\n")
             continue
     return None
 

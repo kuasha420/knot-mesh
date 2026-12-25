@@ -124,7 +124,7 @@ cmd_hub() {
       hub_url="$(hub_resolve_url)"
       knot_log_info "Querying Hub Health at $hub_url/health..."
       local health_out="" rc=0
-      health_out="$(curl -k -s --connect-timeout 2 "$hub_url/health" 2>&1)" || rc=$?
+      health_out="$(knot_curl_hub -s --connect-timeout 2 "$hub_url/health" 2>&1)" || rc=$?
       if [ $rc -eq 0 ] && [ -n "$health_out" ]; then
         if command -v jq >/dev/null; then
           echo "$health_out" | jq .
@@ -241,7 +241,7 @@ cmd_task() {
         '{title: $title, prompt: $prompt, target_plane: $target_plane}')"
 
       local resp="" rc=0
-      resp="$(curl -k -s -X POST "$hub_url/tasks/post" \
+      resp="$(knot_curl_hub -s -X POST "$hub_url/tasks/post" \
         -H "Content-Type: application/json" \
         -d "$payload" 2>&1)" || rc=$?
 
@@ -274,7 +274,7 @@ cmd_task() {
       fi
 
       local resp="" rc=0
-      resp="$(curl -k -s "$url" 2>&1)" || rc=$?
+      resp="$(knot_curl_hub -s "$url" 2>&1)" || rc=$?
       if [ $rc -ne 0 ] || [ -z "$resp" ]; then
         knot_log_err "Failed to reach Knot Hub at $hub_url"
         exit 1
@@ -310,7 +310,7 @@ cmd_task() {
       fi
       local batch_id="$1"
       local resp="" rc=0
-      resp="$(curl -k -s "$hub_url/tasks/batch/$batch_id" 2>&1)" || rc=$?
+      resp="$(knot_curl_hub -s "$hub_url/tasks/batch/$batch_id" 2>&1)" || rc=$?
       if [ $rc -eq 0 ] && [ -n "$resp" ]; then
         if command -v jq >/dev/null; then
           echo "$resp" | jq .
@@ -330,7 +330,7 @@ cmd_task() {
       fi
       local task_id="$1"
       local resp="" rc=0
-      resp="$(curl -k -s "$hub_url/tasks/$task_id" 2>&1)" || rc=$?
+      resp="$(knot_curl_hub -s "$hub_url/tasks/$task_id" 2>&1)" || rc=$?
       if [ $rc -eq 0 ] && [ -n "$resp" ]; then
         if command -v jq >/dev/null; then
           echo "$resp" | jq .
@@ -356,7 +356,7 @@ cmd_task() {
       knot_log_info "Waiting for completion of task '$task_id'..."
       while true; do
         local resp="" rc=0
-        resp="$(curl -k -s "$hub_url/tasks/$task_id" 2>&1)" || rc=$?
+        resp="$(knot_curl_hub -s "$hub_url/tasks/$task_id" 2>&1)" || rc=$?
         if [ $rc -eq 0 ] && [ -n "$resp" ]; then
           local status
           status="$(echo "$resp" | jq -r '.status // empty')"
@@ -406,7 +406,7 @@ cmd_task() {
 
     watch)
       knot_log_info "Connecting to real-time Blackboard stream at $hub_url/stream..."
-      curl -k -N -s "$hub_url/stream" | while read -r line; do
+      knot_curl_hub -N -s "$hub_url/stream" | while read -r line; do
         if [[ "$line" =~ ^event: ]]; then
           echo -e "\n${C_BOLD}${C_BLUE}>>> $line${C_RESET}"
         elif [[ "$line" =~ ^data: ]]; then
@@ -444,7 +444,7 @@ cmd_project() {
   case "$action" in
     list)
       local resp="" rc=0
-      resp="$(curl -k -s "$hub_url/projects" 2>&1)" || rc=$?
+      resp="$(knot_curl_hub -s "$hub_url/projects" 2>&1)" || rc=$?
       if [ $rc -ne 0 ] || [ -z "$resp" ]; then
         knot_log_err "Failed to reach Knot Hub at $hub_url"
         exit 1
@@ -469,7 +469,7 @@ cmd_project() {
       fi
       local pid="$1"
       local resp
-      resp="$(curl -k -s "$hub_url/projects/$pid")"
+      resp="$(knot_curl_hub -s "$hub_url/projects/$pid")"
       if command -v jq >/dev/null; then
         echo "$resp" | jq .
       else
@@ -525,7 +525,7 @@ cmd_sleep() {
     status)
       echo -e "${C_BOLD}--- Knot Swarm Power & Sleep Prevention Status ---${C_RESET}"
       local resp
-      if resp="$(curl -k -s --connect-timeout 2 "$hub_url/power/status")" && [ -n "$resp" ]; then
+      if resp="$(knot_curl_hub -s --connect-timeout 2 "$hub_url/power/status")" && [ -n "$resp" ]; then
         if command -v jq >/dev/null; then
           local swarm_active
           swarm_active="$(echo "$resp" | jq -r '.swarm_active')"
@@ -588,7 +588,7 @@ cmd_sleep() {
         knot_log_info "Enforcing wholesale sleep prevention across swarm for ${mins} minutes..."
       fi
       local resp
-      resp="$(curl -k -s -X POST "$hub_url/swarm/wake" -H "Content-Type: application/json" -d "{\"duration_sec\": $duration_sec}")"
+      resp="$(knot_curl_hub -s -X POST "$hub_url/swarm/wake" -H "Content-Type: application/json" -d "{\"duration_sec\": $duration_sec}")"
       if echo "$resp" | grep -qE '"ok"\s*:\s*true'; then
         knot_log_ok "Sleep prevention lock enforced on all nodes on AC power for ${mins} minutes."
       else
@@ -599,7 +599,7 @@ cmd_sleep() {
     allow|release)
       knot_log_info "Releasing manual swarm wake hold..."
       local resp
-      resp="$(curl -k -s -X POST "$hub_url/swarm/sleep-allow" -H "Content-Type: application/json" -d "{}")"
+      resp="$(knot_curl_hub -s -X POST "$hub_url/swarm/sleep-allow" -H "Content-Type: application/json" -d "{}")"
       if echo "$resp" | grep -qE '"ok"\s*:\s*true'; then
         knot_log_ok "Manual wake hold released. Swarm will sleep naturally when idle."
       else
