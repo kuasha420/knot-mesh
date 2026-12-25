@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Knot Swarm Onboarding — __SWARM_NAME__</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --card: #111827;
+      --border: #1f293d;
+      --primary: #06b6d4;
+      --primary-hover: #0891b2;
+      --accent: #10b981;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --code-bg: #030712;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 32px;
+      max-width: 680px;
+      width: 100%;
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.5);
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(6, 182, 212, 0.1);
+      color: var(--primary);
+      border: 1px solid rgba(6, 182, 212, 0.25);
+      border-radius: 9999px;
+      padding: 4px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    .badge-dot {
+      width: 8px;
+      height: 8px;
+      background: var(--accent);
+      border-radius: 50%;
+      box-shadow: 0 0 8px var(--accent);
+    }
+    h1 { font-size: 1.8rem; font-weight: 700; margin-bottom: 8px; color: #fff; }
+    p.subtitle { color: var(--muted); font-size: 0.95rem; margin-bottom: 24px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 24px; }
+    .stat { background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+    .stat-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 4px; }
+    .stat-val { font-size: 1.05rem; font-weight: 600; font-family: monospace; color: var(--primary); word-break: break-all; }
+    .command-box {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      position: relative;
+      margin-bottom: 24px;
+    }
+    .command-text {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.95rem;
+      color: #38bdf8;
+      word-break: break-all;
+      line-height: 1.5;
+    }
+    .copy-btn {
+      margin-top: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      background: var(--primary);
+      color: #000;
+      font-weight: 600;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      cursor: pointer;
+      font-size: 0.95rem;
+      transition: background 0.2s;
+    }
+    .copy-btn:hover { background: var(--primary-hover); }
+    .steps { list-style: none; counter-reset: step-counter; }
+    .steps li {
+      position: relative;
+      padding-left: 36px;
+      margin-bottom: 12px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      line-height: 1.4;
+    }
+    .steps li::before {
+      content: counter(step-counter);
+      counter-increment: step-counter;
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 24px;
+      height: 24px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--primary);
+    }
+    .footer { text-align: center; margin-top: 24px; font-size: 0.8rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge"><span class="badge-dot"></span> Knot Swarm Pairing Active</div>
+    <h1>Magic Strand Onboarding</h1>
+    <p class="subtitle">Enroll this secondary device into the <strong>__SWARM_NAME__</strong> mesh with zero prior configuration.</p>
+
+    <div class="grid">
+      <div class="stat">
+        <div class="stat-label">Anchor Node</div>
+        <div class="stat-val">__ANCHOR_HOST__</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Pairing PIN</div>
+        <div class="stat-val">__PIN__</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">TLS Fingerprint</div>
+        <div class="stat-val">__FP_SHORT__...</div>
+      </div>
+    </div>
+
+    <div class="command-box">
+      <div class="command-text" id="cmd">curl -kfsSL https://__ANCHOR_HOST__:__ANCHOR_PORT__/join/__TOKEN__ | bash</div>
+      <button class="copy-btn" id="copy-btn" onclick="copyCmd()">
+        <span>Copy One-Liner Command</span>
+      </button>
+    </div>
+
+    <ul class="steps">
+      <li>Open any terminal on your secondary laptop or handheld device.</li>
+      <li>Paste and run the one-liner command above. The installer will download directly over local LAN.</li>
+      <li>Cryptographic TLS pinning verifies the Anchor and completes spatial pairing automatically.</li>
+    </ul>
+  </div>
+  <div class="footer">Knot Mesh v1.0 • Distributed Workspace Coordination Engine</div>
+
+  <script>
+    function copyCmd() {
+      const text = document.getElementById('cmd').innerText;
+      navigator.clipboard.writeText(text).then(() => {
+        const btn = document.getElementById('copy-btn');
+        btn.innerHTML = '<span>Copied to Clipboard! ✓</span>';
+        btn.style.background = '#10b981';
+        setTimeout(() => {
+          btn.innerHTML = '<span>Copy One-Liner Command</span>';
+          btn.style.background = '#06b6d4';
+        }, 2500);
+      });
+    }
+  </script>
+</body>
+</html>
