@@ -103,12 +103,10 @@ class MockKnotHubClient(KnotHubClient):
         return {}
 
 
-def run_self_test(gateway_cls: type | None = None) -> int:
+def run_self_test(gateway_cls: type) -> int:
     """Runs internal self-check verifying JSON-RPC initialize, tools/list, and tools/call outputs."""
     if gateway_cls is None:
-        from core.mcp.gateway import KnotMCPGateway
-
-        gateway_cls = KnotMCPGateway
+        raise ValueError("gateway_cls must be provided via dependency injection")
 
     print("=== [knot-mcp-gateway] Starting Internal Self-Test Suite ===", file=sys.stderr)
     mock_hub = MockKnotHubClient()
