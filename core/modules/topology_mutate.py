@@ -251,6 +251,79 @@ def link(
     )
 
 
+def _strip_target_from_edge(
+    edge_links: List[Dict[str, Any]],
+    target_node: str,
+    target_span: Optional[List[int]] = None,
+) -> List[Dict[str, Any]]:
+    """Remove links targeting target_node from an edge, preferring an exact span match when given."""
+    if target_span is not None:
+        has_exact = any(
+            l.get("node") == target_node and l.get("span") == target_span
+            for l in edge_links
+        )
+        if has_exact:
+            return [
+                l for l in edge_links
+                if not (l.get("node") == target_node and l.get("span") == target_span)
+            ]
+    return [l for l in edge_links if l.get("node") != target_node]
+
+
+def _prune_reciprocal_links(
+    layout: Dict[str, Any],
+    src: str,
+    opp_dir: str,
+    pruned_links: List[Dict[str, Any]],
+) -> None:
+    """Symmetrically remove reciprocal links pointing back to src on each target node."""
+    for entry in pruned_links:
+        target_node = entry.get("node")
+        if not target_node:
+            continue
+        dst_links = get_edge_links(layout, target_node, opp_dir)
+        remaining = _strip_target_from_edge(
+            dst_links, src, entry.get("target_span", [0, 100])
+        )
+        set_edge_links(layout, target_node, opp_dir, remaining)
+
+
+def _matches_legacy_link(
+    entry: Any,
+    src: str,
+    norm_dir: str,
+    opp_dir: str,
+    dst: Optional[str],
+) -> bool:
+    """Return True when a legacy topo['links'] entry matches the unlinked edge or its reciprocal."""
+    if not isinstance(entry, dict):
+        return False
+    entry_dir = DIR_MAP.get(str(entry.get("direction", "")).lower())
+    entry_from = entry.get("from") or entry.get("src")
+    entry_to = entry.get("to") or entry.get("dst")
+    if dst is not None:
+        forward = entry_from == src and entry_to == dst and entry_dir == norm_dir
+        reverse = entry_from == dst and entry_to == src and entry_dir == opp_dir
+        return forward or reverse
+    return (entry_from == src and entry_dir == norm_dir) or (entry_to == src and entry_dir == opp_dir)
+
+
+def _prune_legacy_links_list(
+    topo: Dict[str, Any],
+    src: str,
+    norm_dir: str,
+    opp_dir: str,
+    dst: Optional[str],
+) -> None:
+    """Clean matching entries from optional legacy topo['links'] list."""
+    links_list = topo.get("links")
+    if isinstance(links_list, list):
+        topo["links"] = [
+            entry for entry in links_list
+            if not _matches_legacy_link(entry, src, norm_dir, opp_dir, dst)
+        ]
+
+
 def unlink(
     topo_file: str,
     src: str,
@@ -285,68 +358,15 @@ def unlink(
             raise ValueError(
                 f"No link found from '{src}' to '{dst}' on direction '{norm_dir}'."
             )
-        rem_src_links = [l for l in existing_src_links if l.get("node") != dst]
-        set_edge_links(layout, src, norm_dir, rem_src_links)
-
-        # Symmetrically prune reciprocal on dst
-        for m in matching:
-            dst_links = get_edge_links(layout, dst, opp_dir)
-            m_tspan = m.get("target_span", [0, 100])
-            # Prefer matching exact reciprocal link with identical span
-            has_exact = any(
-                l.get("node") == src and l.get("span") == m_tspan for l in dst_links
-            )
-            if has_exact:
-                rem_dst_links = [
-                    l for l in dst_links if not (l.get("node") == src and l.get("span") == m_tspan)
-                ]
-            else:
-                rem_dst_links = [l for l in dst_links if l.get("node") != src]
-            set_edge_links(layout, dst, opp_dir, rem_dst_links)
-
-        save_topology(topo_file, topo)
-        print(f"Unlinked {src} --{norm_dir}--> {dst} and reciprocal on {dst}.")
+        set_edge_links(layout, src, norm_dir, _strip_target_from_edge(existing_src_links, dst))
+        _prune_reciprocal_links(layout, src, opp_dir, matching)
     else:
-        # Full unlink: prune all links along norm_dir and their reciprocals
-        for m in existing_src_links:
-            target_node = m.get("node")
-            if target_node:
-                dst_links = get_edge_links(layout, target_node, opp_dir)
-                m_tspan = m.get("target_span", [0, 100])
-                has_exact = any(
-                    l.get("node") == src and l.get("span") == m_tspan for l in dst_links
-                )
-                if has_exact:
-                    rem_dst_links = [
-                        l for l in dst_links if not (l.get("node") == src and l.get("span") == m_tspan)
-                    ]
-                else:
-                    rem_dst_links = [l for l in dst_links if l.get("node") != src]
-                set_edge_links(layout, target_node, opp_dir, rem_dst_links)
-
+        _prune_reciprocal_links(layout, src, opp_dir, existing_src_links)
         set_edge_links(layout, src, norm_dir, [])
 
-    # Clean links list if present in topology
-    if "links" in topo and isinstance(topo["links"], list):
-        opp_dir = OPPOSITE_DIR[norm_dir]
-        if dst:
-            topo["links"] = [
-                l for l in topo["links"]
-                if not (isinstance(l, dict) and (
-                    ((l.get("from") == src or l.get("src") == src) and (l.get("to") == dst or l.get("dst") == dst) and DIR_MAP.get(str(l.get("direction", "")).lower()) == norm_dir) or
-                    ((l.get("from") == dst or l.get("src") == dst) and (l.get("to") == src or l.get("dst") == src) and DIR_MAP.get(str(l.get("direction", "")).lower()) == opp_dir)
-                ))
-            ]
-        else:
-            topo["links"] = [
-                l for l in topo["links"]
-                if not (isinstance(l, dict) and (
-                    ((l.get("from") == src or l.get("src") == src) and DIR_MAP.get(str(l.get("direction", "")).lower()) == norm_dir) or
-                    ((l.get("to") == src or l.get("dst") == src) and DIR_MAP.get(str(l.get("direction", "")).lower()) == opp_dir)
-                ))
-            ]
-
+    _prune_legacy_links_list(topo, src, norm_dir, opp_dir, dst)
     save_topology(topo_file, topo)
+
     if dst:
         print(f"Unlinked {src} --{norm_dir}--> {dst} and reciprocal.")
     else:

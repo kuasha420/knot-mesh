@@ -5,20 +5,21 @@ The `knot` MCP server provides bidirectional coordination, hardware topology ins
 ## Canonical Tool Suite (4 Tools):
 
 ### 1. `knot_node_status`
-Inspect mesh health, reachability, hardware architecture, and capability tags across all registered nodes (`desktop`, `laptop`, `steamdeck`).
+Inspect mesh health, reachability, hardware architecture, and capability tags across all registered swarm nodes.
 - **Arguments**: None.
-- **Returns**: Status, role, IP, architecture, capabilities, and connectivity for each node.
+- **Returns**: Status, role, IP, architecture, capabilities, and connectivity for each registered node.
 
 ### 2. `knot_quota_matrix`
 Inspect remaining 5-hour and weekly LLM quota budgets across all registered nodes to route heavy jobs to high-capacity nodes.
-- **Arguments**: None.
-- **Returns**: Per-node breakdown of 5-hour and weekly quota percentages, reset timestamps, and active account email.
+- **Arguments**:
+  - `target` (string, optional): Target node to inspect (`all` or a specific registered node ID). Defaults to `all`.
+- **Returns**: Per-node breakdown of 5-hour and weekly quota percentages and reset countdowns.
 
 ### 3. `knot_exec_command`
-Execute shell commands directly across the mesh (`desktop`, `laptop`, `steamdeck`, or `--all`) via fast SSH transport with **zero LLM token consumption on the target node**. Ideal for remote inspection, environment checks, and builds without burning AI tokens.
+Execute shell commands directly across registered mesh nodes (a specific node ID or `--all`) via fast SSH transport with **zero LLM token consumption on the target node**. Ideal for remote inspection, environment checks, and builds without burning AI tokens.
 - **Arguments**:
+  - `target` (string, required): Target registered mesh node ID or `--all`.
   - `command` (string, required): Shell command to execute.
-  - `target_node` (string, optional): Target node ID (`desktop`, `laptop`, `steamdeck`, or `all`). Defaults to `all`.
   - `timeout` (integer, optional): Execution timeout in seconds (default: 30).
 - **Returns**: Execution exit code, stdout, and stderr per target node.
 
