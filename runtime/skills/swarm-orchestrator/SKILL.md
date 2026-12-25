@@ -1,6 +1,6 @@
 ---
 name: swarm-orchestrator
-description: Orchestrates hierarchical multi-node engineering campaigns across the physical Knot mesh (Desktop Anchor, Laptop CUDA, ROG Ally, Steam Deck). Enforces the Conductor Invariant, decoupled visual cockpits on worker displays, adaptive visual resolution gradients (15s-120s), 10-minute PR review delay fences with delta comment resolution, tiered operator escalations with KDE Connect push, living operator ledgers, and fleet-wide worktree sync.
+description: Orchestrates hierarchical multi-node engineering campaigns across the physical Knot mesh (Anchor, compute nodes, handheld nodes). Enforces the Conductor Invariant, decoupled visual cockpits on worker displays, adaptive visual resolution gradients (15s-120s), 10-minute PR review delay fences with delta comment resolution, tiered operator escalations with KDE Connect push, living operator ledgers, and fleet-wide worktree sync.
 ---
 
 # Swarm Orchestrator: Triadic Campaign Coordination Protocol 🛰️🎼
@@ -9,7 +9,7 @@ The **Swarm Orchestrator** skill formalizes the operational coordination model f
 
 $$\text{Human Operator} \quad \boldsymbol{\longleftrightarrow} \quad \text{Swarm Orchestrator (Anchor Lead Agent)} \quad \boldsymbol{\longleftrightarrow} \quad \text{Swarm Members (Physical Strands)}$$
 
-Codified from real-world campaigns across diverse heterogeneous nodes (Desktop Anchor, Laptop CUDA, ROG Ally APU, Steam Deck APU), this protocol grounds execution directly in Knot Mesh's native tooling ([`docs/CLI_REFERENCE.md`](docs/CLI_REFERENCE.md)), fleet operations architecture ([`docs/SWARM_OPERATIONS.md`](docs/SWARM_OPERATIONS.md)), and swarm roadmap vision ([`docs/SWARM_VISION_AND_ROADMAP.md`](docs/SWARM_VISION_AND_ROADMAP.md)).
+Codified from real-world campaigns across diverse heterogeneous nodes (Anchor workstation, compute worker strand, handheld strand), this protocol grounds execution directly in Knot Mesh's native tooling ([`docs/CLI_REFERENCE.md`](../../../docs/CLI_REFERENCE.md)), fleet operations architecture ([`docs/SWARM_OPERATIONS.md`](../../../docs/SWARM_OPERATIONS.md)), and swarm roadmap vision ([`docs/SWARM_VISION_AND_ROADMAP.md`](../../../docs/SWARM_VISION_AND_ROADMAP.md)).
 
 ---
 
@@ -26,10 +26,10 @@ graph TD
     Orch["Swarm Orchestrator<br>(runtime/skills/swarm-orchestrator)"]:::orch
 
     subgraph "Peer Operational Skills"
-        HW["hardware-profiles<br>(Node personas, CUDA/Vulkan roles)"]:::peer
-        SwarmSkill["knot-swarm<br>(0-token CLI vs Linda fanout)"]:::peer
+        HW["hardware-profiles<br>(Dynamic role profiles)"]:::peer
+        SwarmSkill["knot-swarm<br>(0-token CLI & 4 MCP tools)"]:::peer
         Council["swarm-council<br>(Kitty Confluence, Discussions)"]:::peer
-        Ladder["subagent-ladder<br>(Executioner -> Hammer -> Auditor)"]:::peer
+        NativeSwarm["Native /swarm + specialist-roles<br>(Agyis Harness v2 delegation)"]:::peer
         Lease["goal-with-lease<br>(Leased autonomy contracts)"]:::peer
     end
 
@@ -47,7 +47,7 @@ graph TD
     Orch -->|Provisions isolated trees| GitOps
     Orch -->|Deploys handheld monitors| Board
     Orch -->|Inspects topology & metrics| MCP
-    Orch -->|Invokes ladder on worker PRs| Ladder
+    Orch -->|Delegates SWE reviews| NativeSwarm
     Orch -->|Enforces lease boundaries| Lease
 ```
 
@@ -55,10 +55,9 @@ graph TD
 
 | Skill | Interaction with Swarm Orchestrator | Canonical Path |
 | :--- | :--- | :--- |
-| **`hardware-profiles`** | Used during task staging to inject node-specific system prompts (e.g. CUDA on `@laptop`, heavy compile on `@desktop`, handheld APU on `@steamdeck`). | [`runtime/skills/hardware-profiles/SKILL.md`](../hardware-profiles/SKILL.md) |
-| **`knot-swarm`** | Provides 0-token CLI commands (`knot_exec_command`) and Linda Tuplespace batch fanouts (`knot_task_fanout`). | [`runtime/skills/knot-swarm/SKILL.md`](../knot-swarm/SKILL.md) |
+| **`hardware-profiles`** | Used during task staging to inject generic node-role prompts (`anchor`, `compute-node`, `handheld-node`). | [`runtime/skills/hardware-profiles/SKILL.md`](../hardware-profiles/SKILL.md) |
+| **`knot-swarm`** | Provides 0-token CLI execution (`knot_exec_command`) and single-turn topology inspection (`knot_swarm_topology`). | [`runtime/skills/knot-swarm/SKILL.md`](../knot-swarm/SKILL.md) |
 | **`swarm-council`** | Manages Kitty Confluence spatial multiplexing (`scripts/confluence.py`), delta discussion querying (`scripts/gh_discussion.py`), and prompt delivery (`scripts/deliver.sh`). | [`runtime/skills/swarm-council/SKILL.md`](../swarm-council/SKILL.md) |
-| **`subagent-ladder`** | Invoked inside worker strands when executing complex multi-file SWE tasks to ensure builder/auditor separation. | [`runtime/skills/subagent-ladder/SKILL.md`](../subagent-ladder/SKILL.md) |
 | **`goal-with-lease`** | Binds the campaign to PSL Gold Standard invariants ([`AGENTS.md`](../../../AGENTS.md)) and leased autonomy boundaries. | [`runtime/skills/goal-with-lease/SKILL.md`](../goal-with-lease/SKILL.md) |
 
 ---
@@ -99,10 +98,10 @@ graph TD
 ### 2.1 The Human Operator Rights & Ergonomics
 1. **Unencumbered Workstation Monitor**:
    - The operator's primary desktop screens are reserved for personal human productivity.
-   - Visual agent cockpits (Kitty Confluence, live terminals) must **never hijack, resize, or obstruct** the operator's primary display. Cockpits are decoupled to secondary worker displays (e.g. `@laptop` `WAYLAND_DISPLAY=wayland-0` or auxiliary handheld displays) or confined to secondary virtual workspaces (`Workspace 2+`).
+   - Visual agent cockpits (Kitty Confluence, live terminals) must **never hijack, resize, or obstruct** the operator's primary display. Cockpits are decoupled to secondary worker displays (e.g. `<compute_node>` `WAYLAND_DISPLAY=wayland-0` or auxiliary handheld displays) or confined to secondary virtual workspaces (`Workspace 2+`).
 2. **Whole-Swarm Sleep Inhibition**:
    - Long-horizon campaigns must continue executing uninterrupted overnight or when the operator steps away.
-   - System sleep, suspend-on-idle, and power-saving dimming must be inhibited across all online nodes on AC power via `knot sleep prevent` ([`docs/CLI_REFERENCE.md:376-383`](docs/CLI_REFERENCE.md#knot-sleep)).
+   - System sleep, suspend-on-idle, and power-saving dimming must be inhibited across all online nodes on AC power via `knot sleep prevent` ([`docs/CLI_REFERENCE.md`](../../../docs/CLI_REFERENCE.md#knot-sleep)).
 3. **High-Signal Intervention Only**:
    - The operator must not be spammed with routine progress narration or trivial confirmations.
    - Autonomous execution halts and alerts the human operator strictly upon **Tier 1** (breaking architectural decisions) and **Tier 2** (unresolvable environment faults, credential rotation) triggers.
@@ -117,10 +116,10 @@ graph TD
 > - **Failure Escalation**: If all worker strands are offline, disconnected, or quota-exhausted, the Orchestrator **MUST NOT** fall into the trap of becoming a solitary worker. It must halt execution and issue a **Tier 2 Stop-and-Inquire escalation** to the human operator.
 
 ### 2.3 The Swarm Members: Strand Ergonomics & Clean Handoffs
-1. **Hardware-Aligned Workstream Allocation** ([`docs/SWARM_VISION_AND_ROADMAP.md:78-85`](docs/SWARM_VISION_AND_ROADMAP.md)):
-   - Heavy compilation & memory-intensive workloads $\longrightarrow$ Desktop Anchor or high-core Ryzen APU.
-   - PyTorch, CUDA, tensor models, and local LLM offloads $\longrightarrow$ `@laptop` (NVIDIA RTX 3050 CUDA).
-   - Handheld UX, Vulkan/RADV testing, and lightweight jobs $\longrightarrow$ `@steamdeck` / `@rog-ally`.
+1. **Hardware-Aligned Workstream Allocation** ([`docs/SWARM_VISION_AND_ROADMAP.md`](../../../docs/SWARM_VISION_AND_ROADMAP.md)):
+   - Heavy compilation & memory-intensive workloads $\longrightarrow$ `anchor` or high-core compute strand.
+   - GPU-accelerated workloads (when dynamically detected) $\longrightarrow$ `compute-node`.
+   - Compact UX, Wayland/input testing, and lightweight jobs $\longrightarrow$ `handheld-node`.
 2. **Clean Staged Prompt Buffer Ingestion**:
    - Worker agents run interactive `agy` TUIs inside terminal panes.
    - Prompts must be staged through file writes and dispatched via `--stdin` with double-return sequences (`knot council steer`) to guarantee the interactive buffer transitions from `> ↑ N more lines` to active turn execution without hanging.
@@ -164,15 +163,15 @@ Or invoke via native Antigravity MCP gateway:
 knot_swarm_topology()
 ```
 
-### 3.3 Handheld Display Allocation (Steam Deck / ROG Ally)
-Handheld screens (`eDP-1`) provide ideal non-intrusive monitoring surfaces while the operator is away from the workstation ([`docs/SWARM_OPERATIONS.md:178-181`](docs/SWARM_OPERATIONS.md)):
-- **Live Compact Quota Visualizer**: Runs `knot quota live --compact` (specifically engineered for $\le 80$ columns).
+### 3.3 Handheld Display Allocation
+Handheld screens provide ideal non-intrusive monitoring surfaces while the operator is away from the workstation ([`docs/SWARM_OPERATIONS.md`](../../../docs/SWARM_OPERATIONS.md)):
+- **Live Compact Quota Visualizer**: Runs `knot quota live --compact` (engineered for $\le 80$ columns).
 - **Live Council Message Board**: Runs `knot council board --compact` to display real-time strand communication.
 
 ```bash
-# Deploy compact telemetry dashboard on handheld display (e.g. Steam Deck)
-knot exec steamdeck "nohup env WAYLAND_DISPLAY=wayland-0 kitty --hold -e knot quota live --compact </dev/null >/dev/null 2>&1 &"
-knot exec steamdeck "nohup env WAYLAND_DISPLAY=wayland-0 kitty --hold -e knot council board --compact </dev/null >/dev/null 2>&1 &"
+# Deploy compact telemetry dashboards via managed launcher (zero error swallowing)
+knot display launch <handheld_node> konsole --title "Quota HUD" --cmd "knot quota live --compact"
+knot display launch <handheld_node> konsole --title "Council Board" --cmd "knot council board --compact"
 ```
 
 ---
@@ -183,28 +182,29 @@ To honor the Human Operator's right to an unencumbered workstation monitor, the 
 
 ### 4.1 Display Targeting Strategy
 1. **Targeting Rule**:
-   - Route visual multiplexer cockpits (Kitty Confluence) to an active worker node's Wayland display (e.g. `@laptop` `WAYLAND_DISPLAY=wayland-0` or handheld display).
+   - Route visual multiplexer cockpits (Kitty Confluence) to an active worker node's Wayland display (e.g. `<compute_node>` `WAYLAND_DISPLAY=wayland-0` or handheld display).
    - Fallback: If no remote display is reachable, launch on the Anchor node strictly bound to a secondary virtual desktop (e.g. `Workspace 2+`), never on the primary active workspace.
 
-### 4.2 Decoupled Cockpit Launch & Kitty Remote Control
-To launch a decoupled cockpit on a worker display without blocking the SSH channel:
+### 4.2 Decoupled Cockpit Launch & Worktree Provisioning
+Launch a decoupled cockpit on a worker display via `knot display launch` (or `knot council start --interactive`):
 
 ```bash
-# Launch decoupled council cockpit on worker display (e.g. laptop)
-knot exec laptop "nohup env WAYLAND_DISPLAY=wayland-0 kitty -o allow_remote_control=yes --listen-on unix:/tmp/kitty-council-${RUN_ID}.sock </dev/null >/dev/null 2>&1 &"
+# Launch decoupled Kitty Confluence cockpit on a worker display
+knot display launch <compute_node> kitty --title "Council-${RUN_ID}" \
+  --cmd "kitty -o allow_remote_control=yes --listen-on unix:/tmp/kitty-council-${RUN_ID}.sock"
 ```
-Instead of manual SSH cloning, the Orchestrator provisions isolated worktrees across nodes using Knot's native GitOps module ([`core/gitops.sh:260`](core/gitops.sh) and [`docs/CLI_REFERENCE.md:589`](docs/CLI_REFERENCE.md)):
+Provision isolated worktrees across nodes using Knot's native GitOps module ([`core/gitops.sh`](../../../core/gitops.sh) and [`docs/CLI_REFERENCE.md`](../../../docs/CLI_REFERENCE.md#knot-worktree)):
 
 ```bash
 # Provision isolated git worktree across target worker nodes without duplicate clones
-knot worktree add knot-mesh "task_${TASK_ID}" --branch "feat/${FEATURE_NAME}" --nodes "laptop,steamdeck"
+knot worktree add knot-mesh "task_${TASK_ID}" --branch "feat/${FEATURE_NAME}" --nodes "<node_a>,<node_b>"
 
 # Verify active worktrees across fleet
 knot worktree list
 ```
 
 ### 4.3 Staged Prompt Delivery via `knot council steer`
-The Orchestrator dispatches prompts using `knot council steer` ([`core/modules/council.sh:430-520`](core/modules/council.sh)), which natively handles stdin piping, target socket routing, and return key buffer submission:
+The Orchestrator dispatches prompts using `knot council steer` ([`core/modules/council.sh`](../../../core/modules/council.sh)), which natively handles stdin piping, target socket routing, and return key buffer submission:
 
 ```bash
 # Step 1: Stage prompt markdown file on disk
@@ -261,7 +261,7 @@ $$\text{Activity Urgency} \quad \Longrightarrow \quad \Delta t_{\text{cadence}}$
 ```
 
 ### 5.1 Wayland Multi-Screen Captures via Spectacle
-Capture raw screen state across physical nodes headlessly matching Knot Hub's screenshot engine ([`core/hub/hub.py:395-431`](core/hub/hub.py)):
+Capture raw screen state across physical nodes headlessly matching Knot Hub's screenshot engine ([`core/hub/hub.py`](../../../core/hub/hub.py)):
 
 ```bash
 # Capture remote worker screen (e.g. laptop) without waking physical monitor backlights
@@ -429,8 +429,8 @@ The ledger must adhere strictly to the following pinned structure:
 
 | Priority | Node | Workstream / Task | Trigger / Issue | Status | Action Required |
 | :---: | :---: | :---: | :---: | :---: | :--- |
-| **P0** | `@laptop` | Task #3 (CUDA Offload) | OAuth token expired | **BLOCKED** | Run `knot auth login secondary` in terminal |
-| **P1** | `@steamdeck` | PR #64 (Vulkan Bench) | Review deadlock (2 cycles) | **QUARANTINED** | Review diff in PR #64 and choose merge path |
+| **P0** | `@compute-node` | Task #3 (Parallel Build) | OAuth token expired | **BLOCKED** | Run `knot auth login secondary` in terminal |
+| **P1** | `@handheld-node` | PR #64 (Compact UX) | Review deadlock (2 cycles) | **QUARANTINED** | Review diff in PR #64 and choose merge path |
 
 ---
 
@@ -438,9 +438,9 @@ The ledger must adhere strictly to the following pinned structure:
 
 | Node | Hardware Role | Assigned Task | Branch | Elapsed | Telemetry Cadence |
 | :--- | :--- | :--- | :--- | :---: | :---: |
-| `@desktop` | Anchor / Coordinator | Orchestrating Campaign | `main` | 4h 12m | 120s (Relaxed) |
-| `@laptop` | CUDA Inference | Task #3 (Paused) | `feat/cuda-ops` | 1h 45m | Quarantined |
-| `@steamdeck` | Low-Power Handheld | Handheld Telemetry | — | 3h 50m | 120s (Relaxed) |
+| `@anchor` | Anchor / Coordinator | Orchestrating Campaign | `main` | 4h 12m | 120s (Relaxed) |
+| `@compute-node` | Compute Worker | Task #3 (Paused) | `feat/parallel-build` | 1h 45m | Quarantined |
+| `@handheld-node` | Handheld Strand | Handheld Telemetry | — | 3h 50m | 120s (Relaxed) |
 
 ---
 
@@ -448,7 +448,7 @@ The ledger must adhere strictly to the following pinned structure:
 
 - [x] **Milestone 1**: Core topology reconciliation & sleep lock (`knot sleep prevent`)
 - [x] **PR #62**: `feat(core): add hardware profile detectors` — Merged via `--merge` (`a1b2c3d`)
-- [ ] **PR #64**: `feat(vulkan): handheld benchmark suite` — 10m review delay fence passed; in review resolution
+- [ ] **PR #64**: `feat(ui): handheld compact layout` — 10m review delay fence passed; in review resolution
 - [ ] **Milestone 2**: Final synthesis and release validation
 
 ---
@@ -457,8 +457,8 @@ The ledger must adhere strictly to the following pinned structure:
 
 | Timestamp | Node | Anomaly Event | Automated Remediation | Verdict |
 | :--- | :---: | :--- | :--- | :---: |
-| 01:15:22 | `@laptop` | Primary token quota exhausted | Auto-switched to `secondary` profile via `knot auth switch` | HEALED |
-| 02:40:10 | `@steamdeck` | Display dimmed / session locked | Screen unlocked via PAM credentials (`knot screen unlock`) | HEALED |
+| 01:15:22 | `@compute-node` | Primary token quota exhausted | Auto-switched to `secondary` profile via `knot auth switch` | HEALED |
+| 02:40:10 | `@handheld-node` | Display dimmed / session locked | Screen unlocked via PAM credentials (`knot screen unlock`) | HEALED |
 
 ---
 
@@ -466,16 +466,16 @@ The ledger must adhere strictly to the following pinned structure:
 
 | Node | Active Profile | 5-Hour Quota Remaining | Weekly Quota Remaining | Keyring State |
 | :--- | :--- | :---: | :---: | :---: |
-| `@desktop` | `primary` | 82% | 91% | Unlocked |
-| `@laptop` | `secondary` | 64% | 78% | Unlocked |
-| `@steamdeck` | `primary` | 95% | 97% | Unlocked |
+| `@anchor` | `primary` | 82% | 91% | Unlocked |
+| `@compute-node` | `secondary` | 64% | 78% | Unlocked |
+| `@handheld-node` | `primary` | 95% | 97% | Unlocked |
 ```
 
 ---
 
 ## 9. 4-Stage Crash, Power Loss & Quota Recovery
 
-During multi-day campaigns, unforeseen power dropouts, node reboots, or network partitions will occur. The Orchestrator follows a rigorous **4-Stage Swarm Reconciliation & Recovery Sequence** leveraging Knot's self-healing modules ([`docs/SWARM_OPERATIONS.md:186-242`](docs/SWARM_OPERATIONS.md)):
+During multi-day campaigns, unforeseen power dropouts, node reboots, or network partitions will occur. The Orchestrator follows a rigorous **4-Stage Swarm Reconciliation & Recovery Sequence** leveraging Knot's self-healing modules ([`docs/SWARM_OPERATIONS.md`](../../../docs/SWARM_OPERATIONS.md)):
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -502,14 +502,14 @@ During multi-day campaigns, unforeseen power dropouts, node reboots, or network 
 
 ### 9.1 Recovery Commands
 ```bash
-# Stage 1: Re-sync mesh state and heal dev drift (docs/CLI_REFERENCE.md:12)
+# Stage 1: Re-sync mesh state and heal dev drift
 knot sync --all
 knot status
 
 # Stage 2: Inspect recovered strand worktree
-knot exec laptop "cd \"\$HOME/Dev/knot-mesh\" && git status && git log -1 --stat"
+knot exec <node_id> "cd \"\$HOME/Dev/knot-mesh\" && git status && git log -1 --stat"
 
-# Stage 3: Resume council session (docs/CLI_REFERENCE.md:393)
+# Stage 3: Resume council session
 knot council resume "$RUN_ID"
 
 # Stage 4: Update ledger and resume dispatch
@@ -524,8 +524,8 @@ To eliminate the architectural gap between physical multi-node hardware orchestr
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Strands as Hardware Strands (@laptop, @steamdeck)
-    participant Orch as Swarm Orchestrator (Anchor @desktop)
+    participant Strands as Hardware Strands (@compute-node, @handheld-node)
+    participant Orch as Swarm Orchestrator (@anchor)
     participant Ladder as PSL Software Ladder (In-Process)
     participant Git as Git main (Target)
 
@@ -546,7 +546,7 @@ sequenceDiagram
 ### 10.1 The Architectural Demarcation Guard
 The Swarm Orchestrator enforces a strict separation of concerns:
 - **Physical Hardware Orchestration**: Knot Swarm coordinates remote task execution, dynamic telemetry monitoring, CUDA/Vulkan profiling, and worktree synchronization across physical hardware nodes.
-- **Software Quality Verification**: The PSL 6-Stage Software Ladder operates strictly locally and in-process on the Anchor workstation (`@desktop`), auditing the merged changes against the PSL 5 Ground Rules, running clean-room unit tests, and verifying zero error swallowing before code reaches `main`.
+- **Software Quality Verification**: The PSL 6-Stage Software Ladder operates strictly locally and in-process on the Anchor workstation (`@anchor`), auditing the merged changes against the PSL 5 Ground Rules, running clean-room unit tests, and verifying zero error swallowing before code reaches `main`.
 
 ### 10.2 Wave Closure CLI Invocations
 ```bash
@@ -607,7 +607,7 @@ Track campaign lifecycle using this comprehensive checklist:
 ## 12. Canonical Documentation References
 
 For in-depth operational mechanics, refer to the authoritative manuals in the repository:
-- **CLI Reference Guide**: [`docs/CLI_REFERENCE.md`](docs/CLI_REFERENCE.md) — Comprehensive documentation of all Tier 0 to Tier 3 subcommands (`knot sleep`, `knot quota`, `knot auth`, `knot worktree`, `knot screen`, `knot council`).
-- **Fleet Operations Manual**: [`docs/SWARM_OPERATIONS.md`](docs/SWARM_OPERATIONS.md) — Declarative swarm architecture, network roaming guards, PAM sudo gates, multi-tenant profile sandboxing (`knot auth`), and full-mesh KDE Connect clipboard synchronization.
-- **Vision & Roadmap**: [`docs/SWARM_VISION_AND_ROADMAP.md`](docs/SWARM_VISION_AND_ROADMAP.md) — Architectural roadmap covering decoupled cockpits (Knot Kommand Kafe), subscription-native multi-agent coordination, and hardware plane routing.
-- **Engineering Governance**: [`AGENTS.md`](AGENTS.md) — PSL Gold Standard, 5 Ground Rules of Engineering Integrity, and Leased Autonomy Contracts.
+- **CLI Reference Guide**: [`docs/CLI_REFERENCE.md`](../../../docs/CLI_REFERENCE.md) — Comprehensive documentation of all Tier 0 to Tier 3 subcommands (`knot sleep`, `knot quota`, `knot auth`, `knot worktree`, `knot screen`, `knot council`).
+- **Fleet Operations Manual**: [`docs/SWARM_OPERATIONS.md`](../../../docs/SWARM_OPERATIONS.md) — Declarative swarm architecture, network roaming guards, PAM sudo gates, multi-tenant profile sandboxing (`knot auth`), and full-mesh KDE Connect clipboard synchronization.
+- **Vision & Roadmap**: [`docs/SWARM_VISION_AND_ROADMAP.md`](../../../docs/SWARM_VISION_AND_ROADMAP.md) — Architectural roadmap covering quarantined cockpits (`labs/kafe/`), Gemini 4 multi-agent coordination, and dynamic hardware plane routing.
+- **Engineering Governance**: [`AGENTS.md`](../../../AGENTS.md) — PSL Gold Standard, 5 Ground Rules of Engineering Integrity, and Leased Autonomy Contracts.

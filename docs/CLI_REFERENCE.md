@@ -10,11 +10,15 @@ This document provides a comprehensive command-line reference for both `knot` (d
 - [Error Handling & Diagnostic Observability (PSL Gold Standard)](#error-handling--diagnostic-observability-psl-gold-standard)
 - [1. Core Mesh Administration Commands](#1-core-mesh-administration-commands)
   - [knot status](#knot-status)
+  - [knot ledger](#knot-ledger)
   - [knot doctor](#knot-doctor)
   - [knot sync](#knot-sync)
   - [knot update](#knot-update)
   - [knot resolve](#knot-resolve)
+  - [knot socket](#knot-socket)
   - [knot exec](#knot-exec)
+  - [knot node](#knot-node)
+  - [knot offboard](#knot-offboard)
   - [knot shutdown](#knot-shutdown)
   - [knot onboard](#knot-onboard)
 - [2. Tier 1: D2D Physical Workspace Fabric Commands](#2-tier-1-d2d-physical-workspace-fabric-commands)
@@ -29,12 +33,15 @@ This document provides a comprehensive command-line reference for both `knot` (d
 - [3. Tier 2: A2A Cognitive Swarm Layer Commands](#3-tier-2-a2a-cognitive-swarm-layer-commands)
   - [knot council](#knot-council)
   - [knot swarm](#knot-swarm)
+  - [knot mcp](#knot-mcp)
+  - [knot color](#knot-color)
   - [knot quota](#knot-quota)
   - [knot auth](#knot-auth)
   - [knot hub](#knot-hub)
   - [knot agent](#knot-agent)
   - [knot task](#knot-task)
   - [knot project](#knot-project)
+  - [knot worktree](#knot-worktree)
 - [4. Handheld & Graphical Cockpit Commands](#4-handheld--graphical-cockpit-commands)
   - [knot kafe](#knot-kafe)
   - [jimha (Standalone Game & Mesh Launch)](#jimha-standalone-game--mesh-launch)
@@ -94,6 +101,19 @@ knot
   - Local node role (`Anchor` or `Strand`), IP hint, hostname, and SSH port
   - Peer list with latency, online/offline status, display resolution, and active services
   - Deskflow server/client status and active connections
+
+---
+
+### `knot ledger`
+Generates a deterministic, machine-readable cluster health and telemetry ledger via `core/modules/telemetry.sh`.
+
+```bash
+knot ledger [generate] [--json] [--swarm <swarm_id>]
+```
+
+- **Options**:
+  - `--json`: Emit structured JSON telemetry suitable for automated audits and dashboards.
+  - `--swarm <swarm_id>`: Explicit swarm profile to inspect.
 
 ---
 
@@ -187,18 +207,51 @@ knot resolve <node_id> [port] [--proxy] [--swarm <id>]
 
 ---
 
+### `knot socket`
+Manages persistent OpenSSH `ControlMaster` multiplexing sockets (stored under `~/.cache/knot/ssh/cm_%C` for 108-byte `sockaddr_un` safety).
+
+```bash
+knot socket status                 # List active ControlMaster sockets and connection health
+knot socket cleanup                # Prune dead or orphaned multiplexing sockets (alias: prune)
+```
+
+---
+
 ### `knot exec`
 Executes arbitrary shell commands across one or all nodes in the swarm via hardened SSH batch sessions.
 
 ```bash
-knot exec <node_id> <command...>   # Execute command on a specific node
-knot exec --all <command...>       # Execute command concurrently across all active nodes
+knot exec [-P|--parallel] [--timeout <seconds>] [-t|-tt] <node_id|--all> <command...>
 ```
 
+- **Options**:
+  - `-P, --parallel`: Execute across all target nodes concurrently and aggregate output.
+  - `--timeout <seconds>`: Bound execution timeout per node.
+  - `-t, -tt`: Allocate pseudo-TTY for interactive remote commands.
 - **Example**:
   ```bash
-  knot exec --all "uname -r; uptime"
+  knot exec -P --all "uname -r; uptime"
   ```
+
+---
+
+### `knot node`
+Manages cluster node lifecycle, listing, identity migration, and decommissioning via `core/modules/node.sh`.
+
+```bash
+knot node list                              # List all registered nodes in active swarm (alias: ls)
+knot node remove <node_id> [--purge-remote] # Decommission a node from manifests & topology (aliases: rm, offboard)
+knot node rename <old_id> <new_id>          # Migrate canonical node identity across swarm manifests & topology
+```
+
+---
+
+### `knot offboard`
+Convenience alias for `knot node remove <node_id> [--purge-remote]`, safely decommissioning a node from the active swarm topology, KDE Connect pairings, and manifests.
+
+```bash
+knot offboard <node_id> [--purge-remote]
+```
 
 ---
 
@@ -302,8 +355,8 @@ knot kdeconnect set-clipboard "<payload>"           # Set local Wayland/Klipper 
   - **Zero-Interaction Trust Bootstrapping**: Leverages existing Ed25519 SSH mesh credentials as out-of-band trust anchors to automatically accept pairing requests via DBus without manual GUI clicks.
   - **Turnkey Onboarding & 1-Click Repair**: Automatically executes non-blocking reconciliation during `knot onboard` and `knot-installer join`; `knot doctor` detects unbonded swarm peers and `knot doctor --repair` self-heals the entire mesh with one click.
   - **Plasma 6 Wayland Pipeline**: Direct integration with KDE Plasma 6 Klipper DBus (`org.kde.klipper /klipper`) with transparent fallback to `wl-paste` / `wl-copy`. Safely supports large payloads (>8KB / 16KB / 21KB), multi-line snippets, and long URLs with query parameters without shell mangling.
-  - **Intentional Cross-Strand Piping**: Pipe authorization codes, tokens, or URLs straight to another node's clipboard (`echo "https://..." | knot kdeconnect share --target laptop`).
   - **Auto-Integrated Workflows**: Automatically pre-synchronizes clipboards during `knot auth login` (for instant cross-screen OAuth code copying) and `knot-installer invite` / `join` (for seamless token auto-detection).
+  - **Example Pipe**: `echo "https://..." | knot kdeconnect share --target <node_id>`.
 
 ---
 
@@ -320,19 +373,23 @@ knot clip set <text...>            # Set local Wayland/Klipper clipboard and syn
 ---
 
 ### `knot display`
-Controls dynamic Wayland virtual display extension across the physical mesh. Allows an Anchor workstation to instantly expand its desktop workspace onto auxiliary laptops or docked handhelds (Steam Deck OLED, ROG Ally) without video cables or capture dongles.
+Controls dynamic Wayland virtual display extension, managed application launching, and fleet screen captures across the physical mesh.
 
 ```bash
 knot display status [<node_id>]       # Inspect local host/client engines & peer virtual monitor readiness
 knot display extend <node_id>         # Spawn headless Wayland screen on Anchor & stream fullscreen to target
 knot display stop [<node_id>]         # Terminate virtual display stream and cleanly close remote viewer
 knot display vmon <status|start|stop> # Direct virtual monitor management
+knot display launch <node_id> <preset|cmd> [--dry-run] [args...] # Launch managed app/HUD on target Wayland screen
+knot display capture-fleet [--node <node_id|--all>] [--output-dir <path>] [--format png|base64] [--json]
 ```
 
 - **Subcommands**:
   - `knot display extend <node_id>`: Initiates zero-touch virtual display extension to `<node_id>`. Automatically ensures valid host TLS certificates (`~/.local/share/krdpserver/krdp.crt`), pre-seeds FreeRDP trusted certificates across dynamic port ranges `5900..5920` on the target strand over SSH, verifies firewall rules, and dispatches the DBus stream request.
   - `knot display stop [<node_id>]`: Stops the virtual monitor stream via DBus and issues an authenticated SSH process cleanup (`pkill -f 'krdc.*rdp://'`) to cleanly close the remote viewer window on the strand without leaving dangling windows. If `<node_id>` is omitted, stops all active streams.
   - `knot display status [<node_id>]`: Probes local engine packages (`krdpserver`, `krdc`), queries KDE Connect DBus for paired peers, and displays virtual monitor availability, active stream status, and diagnostic error states.
+  - `knot display launch <node_id> <preset|cmd>`: Launches a GUI app or compact telemetry HUD cleanly on a target node's Wayland display without error-swallowing `nohup` redirections.
+  - `knot display capture-fleet`: Captures headless Wayland screenshots from one or all online nodes for monitoring.
 - **Key Architectural Features**:
   - **Zero-Touch Dynamic FreeRDP Pre-Trust**: Automatically bypasses FreeRDP 3's per-port certificate store verification by provisioning symlinks for ports `5900..5920` on the remote strand, preventing recurrent certificate warning dialogs.
   - **Zero-Prompt Fullscreen Streaming**: Automatically enforces `ShowPreferencesForNewConnections=false` and `FullscreenOnConnect=true` in `~/.config/krdcrc` so remote viewers immediately take over the screen.
@@ -341,16 +398,17 @@ knot display vmon <status|start|stop> # Direct virtual monitor management
 ---
 
 ### `knot topology`
-Multi-screen spatial topology reasoning and visual layout management module. Renders 2D spatial ASCII representations of active swarm displays and aligns multi-display outputs.
+Multi-screen spatial topology reasoning, link mutation, and layout management module (`core/modules/topology.sh`, `core/modules/topology_mutate.py`).
 
 ```bash
-knot topology [show|align-internal|guide] [options]
+knot topology show                                                          # Render 2D ASCII screen layout & active boundaries
+knot topology link <src> <dir> <dst> [--span MIN-MAX] [--target-span MIN-MAX] [--no-reciprocal] [--topology <path>]
+knot topology unlink <src> <dir> [dst] [--topology <path>]                  # Remove directional screen link
+knot topology remove <node> [--topology <path>]                             # Remove a node from topology.json
+knot topology set-anchor <node> [--topology <path>]                         # Promote a node to Anchor in topology.json
+knot topology align-internal                                                # Align internal display outputs via KScreen
+knot topology guide                                                         # Output multi-display orientation guide
 ```
-
-- **Subcommands**:
-  - `knot topology show`: Displays current 2D ASCII screen layout, Anchor screen identity, and active screen boundaries.
-  - `knot topology align-internal`: Automatically aligns internal handheld displays (eDP-1) with connected external monitors via KDE KScreen.
-  - `knot topology guide`: Outputs multi-display setup and spatial orientation best practices.
 
 ---
 
@@ -426,31 +484,53 @@ knot council board --render-once   # Render a single snapshot of the message boa
 ---
 
 ### `knot swarm`
-Manages multi-tenant swarm profiles and Antigravity multi-agent cluster operations.
+Manages active swarm profiles, wave gates, and Antigravity multi-agent cluster operations.
 
 ```bash
-knot swarm status                  # List configured swarm profiles and active fence
-knot swarm switch <swarm_id>       # Switch active swarm profile (e.g. home, office)
-knot swarm auth [node_id]          # Verify Google OAuth token validity (delegates to knot auth)
+knot swarm status                                   # Show Antigravity swarm status & configured nodes
+knot swarm switch <swarm_id>                        # Switch active swarm profile (alias: use; e.g. home, office)
+knot swarm auth [options]                           # Delegates directly to `knot auth` (cmd_auth)
+knot swarm wave <wave_id> [--with-ladder] [--dry-run] # Close/advance a wave with optional PSL verification stage
+```
+
+---
+
+### `knot mcp`
+Manages the zero-dependency Model Context Protocol (MCP) gateway (`core/mcp/gateway.py`) and Antigravity client sync (`core/mcp/sync.py`) exposing the 4 canonical mesh tools (`knot_node_status`, `knot_quota_matrix`, `knot_exec_command`, `knot_swarm_topology`).
+
+```bash
+knot mcp list                      # List registered MCP tools (alias: status)
+knot mcp test                      # Run gateway self-test (`gateway.py --test`)
+knot mcp sync [local|<node_id>|--all] # Sync MCP configuration locally or across swarm nodes
+```
+
+---
+
+### `knot color`
+Derives and prints collision-free, WCAG-compliant node accent colors for terminal cockpits and boundary strips via `core/palette.py`. Aliased as `knot palette`.
+
+```bash
+knot color [<node_id>] [--swarm <swarm_id>] [--topology <path>] [--hex-only] [--json]
+knot palette [<node_id>] [options] # Exact alias for `knot color`
 ```
 
 ---
 
 ### `knot quota`
-Displays real-time 5-hour and weekly Google AI Pro/Ultra and Antigravity model quota consumption, active reset countdowns, and graphical progress bars across the mesh.
+Displays real-time 5-hour and weekly frontier Gemini 4 (`Gemini Neon`, `Gemini Helium`) model quota consumption, active reset countdowns, and graphical progress bars across the mesh.
 
 ```bash
 knot quota                         # Display formatted quota matrix for all online nodes
 knot quota <node_id>               # Display quota matrix for a specific node
 knot quota live                    # Launch the live zero-token terminal visualizer (auto-detects width)
-knot quota live --compact          # Force handheld compact card layout (Steam Deck / ROG Ally <= 80 cols)
+knot quota live --compact          # Force handheld compact card layout (<= 80 cols)
 knot quota live --wide             # Force wide tabular layout (> 100 cols)
 knot quota live --render-once      # Render a single snapshot of the quota visualizer and exit
 ```
 
 - **Account Tier Awareness**:
-  - Automatically identifies **Google AI Pro** (active 5-hour rolling limit + weekly limit).
-  - Automatically identifies **Antigravity Starter Quota** (weekly limit only, gracefully formatting 5-hour limits as `[ WEEKLY ONLY ]   N/A` without false 100% progress bars).
+  - Tracks both 5-hour rolling limits and weekly limits across active profiles.
+  - Gracefully formats weekly-only quota tiers as `[ WEEKLY ONLY ]   N/A` without false 100% progress bars.
 
 ---
 
@@ -478,9 +558,9 @@ knot auth sync --all              # Fleet-wide token synchronization across all 
 knot auth <node_id> --gui         # Launch graphical Konsole directly on target node's display
 
 # Targeted Node Dispatch (Zero boilerplate)
-knot auth <node_id> <action> [args...]  # e.g., knot auth rog-ally switch secondary
-knot auth <action> -n <node_id>         # e.g., knot auth status -n laptop
-knot auth <action> --node <node_id>     # e.g., knot auth list --node steamdeck
+knot auth <node_id> <action> [args...]  # e.g., knot auth <node_id> switch secondary
+knot auth <action> -n <node_id>         # e.g., knot auth status -n <node_id>
+knot auth <action> --node <node_id>     # e.g., knot auth list --node <node_id>
 ```
 
 - **Security & Sandboxing Invariants**:
@@ -574,8 +654,8 @@ JimHa's Fullscreen Interactive Key Smash Game was born during an agentic pair pr
 Across the Knot mesh, it can be launched remotely on any Strand or Anchor display:
 
 ```bash
-knot exec desktop "jimha"           # Launch JimHa on Desktop Anchor
-jimha --mesh-target desktop        # Native mesh dispatch from handheld or laptop
+knot exec <node_id> "jimha"          # Launch JimHa on a target node
+jimha --mesh-target <node_id>       # Native mesh dispatch across strands
 ```
 
 ---
@@ -599,7 +679,7 @@ knot-installer init [OPTIONS]
   - `--name <name>`: Human-readable swarm name (e.g. `"Office Swarm"`).
   - `--id <id>`: Normalized profile slug (defaults to lowercased name, e.g. `office`).
   - `--port <port>`: Hub TLS listener port (default: `4242`).
-  - `--anchor-id <id>`: Node ID for this Anchor workstation (default: `desktop`).
+  - `--anchor-id <id>`: Node ID for this Anchor workstation (default: `desktop` or user-specified slug).
   - `--gateway-mac <mac>`: Gateway MAC for hardware network fencing (auto-detected if omitted).
   - `--ssid <ssid>`: Wi-Fi network SSID to fence this swarm (auto-detected if omitted).
   - `--subnet <cidr>`: Network subnet CIDR for PAM sudo verification (auto-detected if omitted).

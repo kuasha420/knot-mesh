@@ -23,7 +23,8 @@ Knot Mesh is partitioned into two cleanly decoupled architectural planes:
                                   ┌─────────────────────────────────────────┐
                                   │          Anchor Workstation             │
                                   │  - Knot Hub (TLS / SSE API :4242)       │
-                                  │  - Persistent 10-Year CA (/etc/knot/tls)│
+                                  │  - Persistent 10-Year CA                │
+                                  │    (~/.config/knot/tls)                 │
                                   │  - Deskflow KVM Server (:24800)         │
                                   │  - Dynamic Spatial Compiler             │
                                   └───────────────────▲─────────────────────┘
@@ -51,16 +52,15 @@ The foundational infrastructure layer managing physical machines, hardware netwo
 - **Display Management & Auto-Unlock (`knot-autounlock`)**: Unlocking and waking Wayland/KDE display sessions on cursor entry.
 - **Dynamic Crossover Strip Daemon (`knot-stripd`)**: High-visibility border strips along active crossover boundaries with GPU-accelerated physics impulse flare animations.
 - **Full-Mesh Clipboard & Payload Transport (`knot clip`, `knot kdeconnect`)**: Asynchronous, zero-latency payload synchronization over KDE Connect, strictly decoupled from Tier 2 cognitive agents and supervised continuously by Tier 1 systemd user timers (`knot-kdeconnect-reconcile.timer`) and NetworkManager roaming guards (`knot-guard`).
-- **Wayland Virtual Monitor Fabric (`knot kdeconnect vmon`, `knot display extend`)**: Dynamic headless display creation via KWin Wayland + `krdpserver` (`krdp`) and hardware-accelerated RDP streaming to remote strands via KRDC (`krdc` + `freerdp`). Enables docked handhelds (Steam Deck OLED, ROG Ally) and laptops to toggle instantly between independent KVM workstations and auxiliary high-density desktop displays.
+- **Wayland Virtual Monitor Fabric (`knot display extend`, `knot kdeconnect vmon`)**: Dynamic headless display creation via KWin Wayland + `krdpserver` (`krdp`) and hardware-accelerated RDP streaming to remote strands via KRDC (`krdc` + `freerdp`). Enables docked handhelds and secondary laptops to toggle instantly between independent KVM workstations and auxiliary high-density desktop displays.
 - **3-Tier Mesh Network Resolver (`core/resolver.sh`)**: Dynamic resolution hierarchy traversing Lease Cache $\to$ mDNS $\to$ Manifest IP Hint & MAC ARP Scan.
 
 ### Tier 2: Agent-to-Agent (A2A) Cognitive Swarm Layer
 The autonomous multi-agent intelligence layer orchestrating distributed AI agent instances across the mesh:
 - **Swarm Council Plane (`knot council`)**: Out-of-band collaborative deliberation across autonomous CLI agents with zero startup token overhead and topological Kitty confluence multiplexing.
 - **Linda Tuplespace & Blackboard Hub (`knot-hub`, `knot-agent`)**: Distributed state synchronization, atomic task leasing, and coordination.
-- **Decentralized Memory Palace (`core/memory/`)**: In-process SQLite WAL storage with vector cosine similarity and CRDT Hybrid Logical Clocks.
-- **Lean Stateless MCP Gateway (`core/mcp/gateway.py`)**: Zero-dependency stdio Model Context Protocol server exposing the 4 canonical mesh tools.
-- **Antigravity CLI Orchestrator (`core/modules/antigravity.sh`)**: Headless agy CLI discovery, session execution slices, and quota tracking.
+- **Lean Stateless MCP Gateway (`core/mcp/gateway.py`)**: Zero-dependency stdio Model Context Protocol server exposing the 4 canonical mesh tools (`knot_node_status`, `knot_quota_matrix`, `knot_exec_command`, `knot_swarm_topology`).
+- **Antigravity CLI Orchestrator (`core/modules/antigravity.sh`)**: Headless `agy` CLI discovery, session execution slices, and Gemini 4 quota tracking.
 
 ### 2.1 Strict Domain Separation Contract (Tier 1 vs Tier 2)
 
@@ -70,7 +70,7 @@ To maintain system stability, security, and predictability, Tier 1 and Tier 2 ad
 | :--- | :--- | :--- |
 | **Primary Domain** | Display compositors, Wayland input, hardware networking, PAM sudo, system power. | Autonomous multi-agent coordination, memory recall, LLM task fanout. |
 | **Authority Level** | System root / user desktop session privileges (`systemd`, `loginctl`, `pam`). | Application-level non-root processes (`agy`, `python3`, `knot council`). |
-| **State Persistence** | `/etc/knot/`, `/run/knot/` runtime locks, NetworkManager dispatchers. | `~/.config/knot/council.db`, `~/.config/knot/memory/`, Blackboard Hub memory. |
+| **State Persistence** | `/etc/knot/`, `/run/knot/` runtime locks, NetworkManager dispatchers. | `~/.config/knot/council.db`, Blackboard Hub state, native `/swarm` boards. |
 | **Failure Domain** | Physical network disruption, DPMS sleep, Wayland portal restarts. | LLM quota exhaustion, agent task crashes, reasoning loops. |
 | **Isolation Contract** | Completely oblivious to agent deliberation and cognitive states. | Accesses Tier 1 strictly via typed CLI commands (`bin/knot`) or TLS REST API (`:4242`). |
 
@@ -89,7 +89,7 @@ To maintain system stability, security, and predictability, Tier 1 and Tier 2 ad
 ## 3. Cryptographic TLS CA & Pinned Enrollment Protocol
 
 ### Persistent Anchor TLS CA
-The Anchor generates a 10-year persistent self-signed X.509 certificate (`/etc/knot/tls/hub.crt`) and 2048-bit RSA private key (`hub.key`) with Subject Alternative Names (SAN) for:
+The Anchor generates a 10-year persistent self-signed X.509 certificate (`~/.config/knot/tls/hub.crt`) and 2048-bit RSA private key (`~/.config/knot/tls/hub.key`) with Subject Alternative Names (SAN) for:
 - All non-loopback IPv4 addresses detected on active interfaces
 - Local DNS hostnames (`localhost`, `hostname`, `hostname.local`)
 
@@ -153,7 +153,7 @@ The Knot C preload shim (`libinputcapture-persist.so`) solves this at the librar
 
 ## 6. Wayland Virtual Monitor Fabric & Zero-Touch Trust Protocol (`knot display`, `knot kdeconnect vmon`)
 
-The Wayland Virtual Monitor Fabric expands an Anchor workstation's physical workspace onto docked handhelds (Steam Deck OLED, ROG Ally) or laptops without physical video cables or hardware capture dongles. It pairs KDE Plasma 6 KWin headless display virtualization with RDP hardware streaming and zero-touch cryptographic trust bootstrapping.
+The Wayland Virtual Monitor Fabric expands an Anchor workstation's physical workspace onto docked handhelds or secondary laptops without physical video cables or hardware capture dongles. It pairs KDE Plasma 6 KWin headless display virtualization with RDP hardware streaming and zero-touch cryptographic trust bootstrapping.
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -282,11 +282,11 @@ Passwordless sudo execution is guarded dynamically via PAM execution check:
 
 ---
 
-## 10. Web Cockpit & Reactive EventBus
+## 10. Quarantined Web Cockpit (`labs/kafe/`) & Reactive EventBus
 
-- **Single-Page Application**: Built with React 19, TypeScript, and Tailwind CSS.
-- **SSE Event Streaming**: Consumes continuous server-sent events from Knot Hub (`/events`) for node status, task DAG orchestrations, GPU telemetry, and artifact leases.
-- **Zero-Dependency Production Assets**: Static assets are pre-compiled to `web/dist` and served natively by Knot Hub's HTTP server without requiring Node.js on production nodes.
+- **Quarantined Experimental Lab**: Knot Kafe (Tauri v2 + React 19 + TypeScript + Tailwind CSS) lives in `labs/kafe/` and is decoupled from core headless mesh packaging.
+- **SSE Event Streaming**: Consumes continuous server-sent events from Knot Hub (`/events`) on port `:4242` for node status, task DAG orchestrations, GPU telemetry, and lease state.
+- **Local Development Build**: Production web bundles compile to `labs/kafe/web/dist` (gitignored, built on demand via `pnpm --dir labs/kafe/web build`). See [`labs/kafe/README.md`](labs/kafe/README.md).
 
 ---
 
@@ -302,9 +302,9 @@ Passwordless sudo execution is guarded dynamically via PAM execution check:
 ┌───────────────────────────────────────────────────────────────────────────────────────┐
 │                Kitty Confluence Cockpit (Scale-Aware GPU Multiplexing)                │
 ├───────────────────────────────┬───────────────────────────────┬───────────────────────┤
-│ 🟣 desktop (Anchor)           │ 🟢 laptop (Roaming/CUDA)      │ 🔴 rog-ally (Handheld)│
+│ 🟣 anchor (Anchor)            │ 🟢 compute-node (Worker)      │ 🔴 handheld-node      │
 │ - Injected ENV:               │ - Injected ENV:               │ - Injected ENV:       │
-│   KNOT_NODE_ID=desktop        │   KNOT_NODE_ID=laptop         │   KNOT_NODE_ID=...    │
+│   KNOT_NODE_ID=anchor         │   KNOT_NODE_ID=compute-node   │   KNOT_NODE_ID=...    │
 │   KNOT_COUNCIL_RUN_ID=run_... │   KNOT_COUNCIL_RUN_ID=run_... │   ...                 │
 │                               │                               │                       │
 │ - agy Interactive TUI         │ - agy Interactive TUI         │ - agy Interactive TUI │
@@ -312,7 +312,7 @@ Passwordless sudo execution is guarded dynamically via PAM execution check:
 │   > [Type to steer agent...]  │   > [Type to steer agent...]  │   > [Type to steer...]│
 └───────────────────────────────┴───────────────────────────────┴───────────────────────┘
                                                    │
-                   Operator types steering prompt into e.g. @[desktop]:
+                   Operator types steering prompt into e.g. @[anchor]:
                           "Audit core runtime and verify tests"
                                                    │
                                                    ▼
@@ -321,8 +321,8 @@ Passwordless sudo execution is guarded dynamically via PAM execution check:
 │  - council_hook.py reads KNOT_COUNCIL_RUN_ID from environment                         │
 │  - Evaluates invocationNum == 1 (Turn 1 only)                                         │
 │  - Outputs injectSteps with ephemeralMessage:                                         │
-│      • Node Identity (@[desktop] - Anchor / Coordinator)                              │
-│      • Active Mesh Peers (laptop, rog-ally, steamdeck)                                │
+│      • Node Identity (@[anchor] - Anchor / Coordinator)                               │
+│      • Active Mesh Peers (dynamically resolved from active swarm manifests)           │
 │      • Council Registry (knot://mesh/council/run_...)                                 │
 │      • Autonomous coordination protocol (knot council reply / knot council status)    │
 │  - Model executes turn WITH full mesh awareness!                                      │
@@ -354,26 +354,18 @@ Swarm Council operates independently of Knot's Blackboard Hub and Linda Tuplespa
 
 ---
 
-## 12. Linda Tuplespace Blackboard Lifecycle & Decentralized CRDT Memory Palace
+## 12. Linda Tuplespace Blackboard Lifecycle
 
 ### Linda Tuplespace Blackboard Hub (`core/hub/hub.py`, `core/hub/agent.py`)
 Coordination across headless nodes is mediated by an in-memory Linda tuplespace blackboard hosted by Knot Hub:
 - **Tuple Primitives**:
-  - `out(tuple)`: Posts a task, state fact, or artifact metadata to the space.
+  - `out(tuple)`: Posts a task, state fact, or metadata tuple to the space.
   - `in(pattern, lease_timeout)`: Atomically claims a task matching pattern, locking it with a heartbeated lease.
   - `rd(pattern)`: Non-destructive pattern matching inspection of active tuples.
   - `eval(task)`: Asynchronously schedules background execution on a selected worker node.
 - **Lease Heartbeats & Orphan Recovery**: When an agent claims a task, it acquires a renewable lease (default: 60s). The agent emits periodic heartbeats via `knot-agent`. If a node crashes, loses power, or disconnects, the lease expires and Knot Hub automatically transitions the task back to `PENDING`, allowing another peer to resume work without deadlocks.
 
-### Decentralized CRDT Memory Palace (`core/memory/palace.py`)
-Agent memory and workspace context are stored across nodes without reliance on centralized cloud vector databases:
-- **Dual-Pool Architecture**:
-  - `local`: Private scratch memory specific to the node (temporary compile caches, local hardware metrics).
-  - `shared`: Swarm-wide knowledge pool synchronized across all nodes.
-- **Hybrid Logical Clocks (HLC)**: Every memory mutation is stamped with an HLC combining physical epoch time with a monotonically increasing logical counter, resolving conflicts deterministically across disconnected nodes.
-- **In-Process Vector Search**: Generates embedding vectors directly in Python standard library (`struct`, `math`), executing fast cosine similarity searches without needing external heavyweight vector daemon processes.
-- **Hierarchical Taxonomy**: Knowledge is indexed into a spatial memory model:
-  $$\text{Wing} \longrightarrow \text{Hall} \longrightarrow \text{Drawer} \longrightarrow \text{Memory Title}$$
+*(Durable mesh coordination is canonically unified under the Linda Tuplespace Blackboard Hub and Git-tracked project documentation.)*
 
 ---
 
@@ -381,14 +373,17 @@ Agent memory and workspace context are stored across nodes without reliance on c
 
 Autonomous agent capabilities are fully decoupled from core bash orchestrators and relocated to the standardized `runtime/skills/` directory adhering to the open Agent Skills specification:
 
-- **Directory Structure**:
-  - `runtime/skills/knot-swarm/`: Fleet-wide agent discovery, quota tracking, and task dispatch.
-  - `runtime/skills/hardware-profiles/`: Node-specific architecture, accelerator capabilities (CUDA, ROCm, UMA), and role definitions.
+- **Single-Source Directory Structure** (`runtime/skills/`, symlinked globally to `~/.gemini/config/skills/` by `knot sync --dev`):
+  - `runtime/skills/core-mesh/`: Core remote command execution, reachability checks, and dynamic node resolution.
+  - `runtime/skills/knot-swarm/`: Fleet-wide agent discovery, quota tracking, and zero-token SSH execution via the 4 canonical MCP tools.
+  - `runtime/skills/hardware-profiles/`: Dynamic node-role profiles (`anchor_architect`, `compute_worker`, `handheld_controller`).
+  - `runtime/skills/mesh-ops/`: Standardized mesh connectivity, SSH ControlMaster multiplexing, and cross-strand sync runbooks.
   - `runtime/skills/swarm-council/`: Confluence cockpit coordination, multi-agent steering, and discussion thread reconciliations.
-  - `runtime/skills/goal-with-lease/`: Autonomous goal execution with Linda tuplespace artifact locking and distributed heartbeats.
-  - `runtime/skills/subagent-ladder/`: User-invoked multi-agent SWE execution pipeline (Executioner $\to$ Hammer $\to$ Auditor) with deterministic workspace artifact bridge.
+  - `runtime/skills/swarm-orchestrator/`: Multi-node campaign coordination with the Conductor Invariant and native `/swarm` / `specialist-roles` delegation.
+  - `runtime/skills/goal-with-lease/`: Autonomous goal execution with leased delegation boundaries and PSL invariant checks.
 - **Skill Specification Format**:
   - Each skill directory is anchored by `SKILL.md`, documenting instructions, input schemas, environmental prerequisites, and operational contracts.
+  - Do not duplicate `runtime/skills/*` into workspace `.agents/skills/*`; global symlinks are managed canonically by `knot sync --dev` / `knot update --dev`.
   - Skills interact with the underlying mesh strictly via clean CLI entrypoints (`knot`, `knot council`) or REST APIs, preserving strict tier decoupling between A2A cognitive processes and D2D system plumbing.
 
 ---

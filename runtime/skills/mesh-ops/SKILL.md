@@ -2,22 +2,20 @@
 name: mesh-ops
 description: >-
   Standardized Knot hardware mesh coordination runbook for multi-node topology inspection,
-  dynamic node discovery, Tailscale and WireGuard connectivity probes, SSH multiplexing,
-  and state synchronization across Desktop, Laptop, and Handheld nodes.
+  3-tier dynamic node resolution, SSH ControlMaster multiplexing, remote execution,
+  and state synchronization across Anchor, compute, and handheld nodes.
 ---
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Arafat Zahan (@kuasha420) -->
-<!-- Corporate Stewardship & Infrastructure: Purrfect Software Limited (PSL) -->
-<!-- Governed by: ICARO-42/b Ordinance (Company-Supported Personal IP Framework) -->
 
-# PSL Mesh Operations: Knot Swarm Fleet Coordination & Connectivity Runbook
+# Knot Mesh Operations: Fleet Coordination & Connectivity Runbook
 
-This skill establishes empirical runbooks for Knot hardware mesh coordination, dynamic topology discovery, Tailscale and WireGuard connectivity probes, SSH multiplexing, and cross-node state synchronization.
+Standardized runbooks for Knot hardware mesh coordination, 3-tier dynamic node resolution, OpenSSH ControlMaster multiplexing, zero-token remote execution, and cross-node state synchronization.
 
 ## Table of Contents
 1. [Dynamic Node Discovery and Topology Inspection](#1-dynamic-node-discovery-and-topology-inspection)
 2. [SSH Multiplexing and ControlMaster Management](#2-ssh-multiplexing-and-controlmaster-management)
-3. [Remote Execution and Stdin Script Streaming](#3-remote-execution-and-stdin-script-streaming)
+3. [Remote Execution and Diagnostics](#3-remote-execution-and-diagnostics)
 4. [Cross-Strand State Synchronization](#4-cross-strand-state-synchronization)
 
 ---
@@ -27,23 +25,23 @@ This skill establishes empirical runbooks for Knot hardware mesh coordination, d
 ### Invariant: Bounded Timeouts on Mesh Probes
 All remote probes must enforce strict network timeouts (`ConnectTimeout=2`, bounded ping count `-c 2`) to prevent hung agent turns when nodes are asleep or off-mesh.
 
-### 1.1 Knot Fleet Roles & Hostnames
-The Knot mesh fleet comprises four distinct operational strand tiers:
-- **`desktop` (Anchor Architect)**: Primary workstation, storage hub, persistent daemon anchor.
-- **`laptop` (Compute Worker)**: CUDA/Tensor acceleration worker, isolated build executor.
-- **`rog-ally` / `steamdeck` (Handheld Controllers)**: Mobile monitoring, controller displays.
+### 1.1 Knot Fleet Roles
+Roles are assigned dynamically in `~/.config/knot/swarms/<swarm_id>/nodes/`:
+- **`anchor` (Anchor Architect)**: Primary workstation, storage hub, Knot Hub TLS authority (`:4242`).
+- **`compute-node` (Compute Worker)**: Secondary workstation or laptop strand, parallel build/test executor, optional GPU acceleration.
+- **`handheld-node` (Handheld Controller)**: Compact portable strand, Wayland display/input testbed, optional telemetry HUD.
 
-### 1.2 Tailscale & WireGuard Connectivity Probes
-Verify VPN mesh routing and latency before initiating multiplexed operations:
+### 1.2 3-Tier Mesh Resolution & Liveness Probes
+Knot resolves peer addresses directly without external VPN overlays using the 3-tier hierarchy (Lease Cache $\to$ mDNS `.local` $\to$ Manifest IP Hint & MAC ARP Scan):
 ```bash
-# Check local Tailscale daemon status and peer table
-tailscale status --json | jq -r '.Peer[] | "\(.HostName)\t\(.TailscaleIPs[0])\tOnline=\(.Online)"'
+# Consolidated fleet status and reachability
+knot status
 
-# Ping node via Tailscale with bounded timeout
-tailscale ping -c 2 <target_node>
+# Resolve a specific node ID across all 3 tiers (exits 0 with IP on stdout)
+knot resolve <target_node>
 
-# Fallback: check WireGuard interface status if native wg is configured
-command -v wg >/dev/null && (wg show || [ $? -eq 1 ])
+# Resolve and validate SSH port readiness for ProxyCommand
+knot resolve <target_node> 22 --proxy
 ```
 
 ### 1.3 Rapid Strand Liveness Check
@@ -57,60 +55,72 @@ ssh -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=accept-new <ta
 
 ## 2. SSH Multiplexing and ControlMaster Management
 
-### Invariant: Zero Exit Code 255 (Unclean SSH Terminations)
-Prevent SSH dropouts and connection exhaustion using persistent ControlMaster sockets:
+### Invariant: 108-Byte Socket Path Safety (`~/.cache/knot/ssh/cm_%C`)
+Knot stores OpenSSH `ControlMaster` sockets under `~/.cache/knot/ssh/cm_%C` (using SHA-1 hash `%C` to stay safely under Linux's 108-byte `sockaddr_un.sun_path` limit).
 
-### 2.1 ControlMaster Inspection via Agyis CLI
-Check and inspect active OpenSSH ControlMaster connection sockets:
+### 2.1 ControlMaster Inspection via Knot CLI
 ```bash
-# List active ControlMaster sockets
-agyis remote socket status
+# List active ControlMaster sockets and health
+knot socket status
 
 # Test target node reachability through active socket
 ssh -O check <target_node> && echo "Socket active" || ( [ $? -eq 255 ] && echo "No active socket" )
 ```
 
 ### 2.2 Socket Cleanup
-Prune dead or hung connection sockets across `/tmp` or `~/.ssh/sockets/`:
+Prune dead or hung connection sockets:
 ```bash
-# Graceful socket exit
+# Graceful single-target socket exit
 ssh -O check <target_node> && ssh -O exit <target_node> || [ $? -eq 255 ]
 
-# Harness CLI socket cleanup
-agyis remote socket cleanup
+# Fleet-wide socket cleanup via Knot CLI
+knot socket cleanup
 ```
 
 ---
 
-## 3. Remote Execution and Stdin Script Streaming
+## 3. Remote Execution and Diagnostics
 
-### 3.1 Zero-Disk Footprint Script Streaming
-Avoid writing temporary script files to the remote node's filesystem:
+### 3.1 Zero-Token Remote Execution
+Run deterministic commands on one or all nodes without burning target LLM tokens:
 ```bash
-# Execute local script on remote target via stdin streaming (zero remote disk footprint)
-agyis remote script <target_node> <local_script_path>
+# Single target
+knot exec <target_node> "<command>"
+
+# Parallel fleet-wide execution with bounded timeout
+knot exec -P --timeout 30 --all "<command>"
 ```
 
-### 3.2 Staged Execution with Trap Cleanup
-For multi-command tasks requiring remote temporary files, stage execution with automatic signal trap cleanup:
+### 3.2 Fleet Health & Telemetry Ledger
+Run multi-component diagnostics or emit a deterministic JSON cluster ledger:
 ```bash
-agyis remote script <target_node> <local_script_path> --stage
-```
+# Local or fleet diagnostics
+knot doctor local
+knot doctor --all
 
-### 3.3 Compact Fleet Triage (<2KB Report)
-Run multi-component health diagnostics with output compaction:
-```bash
-agyis remote triage <target_node>
+# Machine-readable telemetry ledger
+knot ledger generate --json
 ```
 
 ---
 
 ## 4. Cross-Strand State Synchronization
 
-### 4.1 Safe Worktree and Codebase Synchronization
-Sync project repositories or scratch worktrees between nodes without clobbering local secrets (`.env`):
+### 4.1 Knot Config & Codebase Synchronization
 ```bash
-# Synchronize codebase to remote worker excluding secrets and git database
+# Synchronize manifests, topology, and SSH trust across all strands
+knot sync --all
+
+# In dev installations, heal worktree symlinks, global skills, and hooks
+knot sync --dev --all
+
+# Fast-forward git pull across dev fleet (without interrupting active KVM)
+knot update --dev --all
+```
+
+### 4.2 Safe Arbitrary Directory Sync
+When transferring scratch trees without clobbering local secrets:
+```bash
 rsync -azP --delete \
     --exclude=".env" \
     --exclude=".git" \
@@ -119,15 +129,8 @@ rsync -azP --delete \
     ./ <target_node>:/path/to/target/dir/
 ```
 
-### 4.2 Linda Tuplespace & Worktree Sync
-In multi-agent swarm missions, coordinate state across nodes using Linda Tuplespace out-of-band directories:
-```bash
-# Probe Tuplespace barrier state
-ssh -o BatchMode=yes <target_node> "[ -d ~/.knot/tuplespace ] && ls -la ~/.knot/tuplespace/"
-```
-
 ### 4.3 KDE Connect Local Notification Dispatch
-Send non-intrusive operator alerts to nearby mobile devices or paired workstations:
+Send non-intrusive operator alerts to nearby paired devices:
 ```bash
 # List available paired KDE Connect devices
 kdeconnect-cli --list-available

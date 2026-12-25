@@ -84,9 +84,9 @@ makepkg -si
 ```
 
 This installs:
-- Binaries in `/usr/bin/knot` and `/usr/bin/knot-installer` (or `~/.local/bin/`).
-- Core modules and Python Tuplespace engine in `/usr/share/knot-mesh/`.
-- Systemd user service templates in `~/.config/systemd/user/`.
+- Binaries in `/usr/bin/` (system package) or `~/.local/bin/` (user/dev install).
+- Core modules and Python Tuplespace engine in `/usr/lib/knot-mesh/` (system package) or `~/.local/share/knot-mesh/` (user install).
+- Systemd user service units in `~/.config/systemd/user/`.
 
 ---
 
@@ -105,7 +105,7 @@ knot-installer init --name "Home Studio" --id "home"
 2. **Wayland Display Probing**: Queries `kscreen-doctor` to capture screen resolutions, refresh rates, scale factors, and display geometry.
 3. **Swarm Profile Creation**: Writes `/etc/knot/swarms.d/home.conf` and `~/.config/knot/swarms/home/swarm.conf` with active Wi-Fi SSID, Gateway MAC fence, and subnet CIDR.
 4. **Automated Firewall Configuration**: Opens required mesh ports (4242, 24800, 5353, 1714–1764) in UFW or firewalld scoped strictly to your local subnet.
-5. **Antigravity Synchronization**: Syncs MCP tool schemas to `~/.gemini/config/mcp_config.json` and configures maintained operational skills from `runtime/skills/` (`knot-swarm`, `hardware-profiles`, `swarm-council`, `goal-with-lease`).
+5. **Antigravity Synchronization**: Syncs MCP tool schemas to `~/.gemini/config/mcp_config.json` and links single-source operational skills from `runtime/skills/` (`core-mesh`, `knot-swarm`, `hardware-profiles`, `mesh-ops`, `swarm-council`, `swarm-orchestrator`, `goal-with-lease`).
 6. **Service Launch**: Starts `knot-hub.service`, `knot-deskflow.service`, and `knot-guard.service`.
 
 ---
@@ -144,7 +144,7 @@ Waiting for Strand rendezvous connection (timeout: 300s)...
 
 ## Step 4: Connect Strands (Laptops & Handhelds)
 
-On your laptop or handheld device (e.g. Steam Deck or ROG Ally):
+On your secondary workstation or handheld device:
 
 ### Option A: Magic One-Liner (Zero-Setup)
 ```bash
@@ -170,9 +170,9 @@ knot-installer join 192.168.1.50:4242 839201.cf2e3f93b4fbc23a
 Once the Strand connects, the Anchor terminal updates with an interactive prompt:
 
 ```text
-[✓] Strand connected: laptop
+[✓] Strand connected: compute-node
 
-Where is 'laptop' positioned relative to this Anchor?
+Where is 'compute-node' positioned relative to this Anchor?
   [1] Left (default)
   [2] Right
   [3] Above / Up
@@ -183,8 +183,8 @@ Select placement [1-5 or Left/Right/Above/Below/Headless] (1): 1
 
 1. Enter your placement (e.g. `1` for Left).
 2. The Anchor immediately compiles a reciprocal `deskflow.conf`:
-   - Cursor moving off the left edge of the desktop enters the laptop.
-   - Cursor moving off the right edge of the laptop returns to the desktop.
+   - Cursor moving off the left edge of the Anchor enters the secondary node.
+   - Cursor moving off the right edge of the secondary node returns to the Anchor.
 3. The Deskflow server reloads smoothly without dropping connections.
 
 ---
@@ -234,11 +234,11 @@ knot clip test --all
 # 4. Set clipboard content across the entire mesh
 knot clip set "Hello from Knot Mesh"
 
-# 5. Extend Anchor desktop onto a strand device (e.g., laptop or handheld)
-knot display extend laptop
+# 5. Extend Anchor desktop onto a strand device (e.g., <node_id>)
+knot display extend <node_id>
 
 # Terminate the display stream when finished
-knot display stop laptop
+knot display stop <node_id>
 ```
 
 ---

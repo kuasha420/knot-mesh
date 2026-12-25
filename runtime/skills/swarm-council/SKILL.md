@@ -15,7 +15,7 @@ Swarm Council supports 5 execution modes:
 
 | Mode | Invocation | Execution Surface | Best For |
 | :--- | :--- | :--- | :--- |
-| **`--confluence`** *(Default)* | `knot council start --mode confluence` | Fullscreen GPU-accelerated **Kitty** on anchor with native spatial splits matching `~/.config/knot/swarms/home/topology.json` | High-visibility multi-agent audits, interactive monitoring, instant human takeover |
+| **`--confluence`** *(Default)* | `knot council start --mode confluence` | Fullscreen GPU-accelerated **Kitty** on anchor with native spatial splits matching `~/.config/knot/swarms/<swarm_id>/topology.json` | High-visibility multi-agent audits, interactive monitoring, instant human takeover |
 | **`--headless`** | `knot council start --mode headless` | Headless background execution via `systemd-run --user` with `--dangerously-skip-permissions` | Unattended overnight batch runs, cron maintenance, CI/CD verification sweeps |
 | **`--tui`** | `knot council start --mode tui` | Dedicated **Konsole** windows spawned on each target node's local Wayland screen | Device-specific hardware ergonomics, local display scaling, battery profiling |
 | **`--gui`** | `knot council start --mode gui` | Staged prompt delivery with local-only `knot council copy` helper | Visual web UI/CSS design, Generative UI, interactive plan review |

@@ -141,25 +141,26 @@ Knot integrates natively with Google Antigravity (AGY) to enable distributed mul
 - All nodes expose `core/mcp/gateway.py` via `~/.gemini/config/mcp_config.json` or native Antigravity MCP integration.
 - The 4 canonical mesh tools include:
   - `knot_node_status`: Check mesh health, active nodes, hardware architecture, and capabilities across the swarm.
-  - `knot_quota_matrix`: Render the real-time 5-hour and weekly Google AI Pro/Ultra model quota consumption matrix.
-  - `knot_exec_command`: Execute bash commands across nodes (`desktop`, `laptop`, `steamdeck`, or `--all`) via fast SSH transport with 0 prompt tokens consumed.
+  - `knot_quota_matrix`: Render the real-time 5-hour and weekly Gemini 4 (`Gemini Neon`, `Gemini Helium`) model quota consumption matrix.
+  - `knot_exec_command`: Execute bash commands across configured mesh nodes (or `--all`) via fast SSH transport with 0 prompt tokens consumed.
   - `knot_swarm_topology`: Consolidated snapshot of online nodes, IPs, assigned LLM models, GPU backends, active tasks, and quota status.
 
-### 2. Maintained Operational Skills (`runtime/skills/`)
-Mesh nodes maintain standardized open-spec skill bundles in `runtime/skills/`:
-- `knot-swarm`: Fleet-wide agent discovery, quota tracking, and task dispatch.
-- `hardware-profiles`: Node-specific architecture, accelerator capabilities (CUDA, ROCm, UMA), and role definitions.
+### 2. Single-Source Operational Skills (`runtime/skills/`)
+Mesh nodes maintain standardized open-spec skill bundles in `runtime/skills/` (symlinked globally to `~/.gemini/config/skills/` by `knot sync --dev`):
+- `core-mesh`: Core remote command execution, reachability checks, and dynamic node resolution.
+- `knot-swarm`: Fleet-wide agent discovery, quota tracking, and zero-token SSH execution.
+- `hardware-profiles`: Dynamic node-role definitions (`anchor_architect`, `compute_worker`, `handheld_controller`).
+- `mesh-ops`: Standardized mesh connectivity, SSH ControlMaster multiplexing, and cross-strand sync runbooks.
 - `swarm-council`: Confluence cockpit coordination, multi-agent steering, and discussion thread reconciliations.
-- `goal-with-lease`: Autonomous goal execution with Linda tuplespace artifact locking and distributed heartbeats.
-- `subagent-ladder`: Strictly user-invoked multi-agent SWE execution pipeline (Executioner -> Hammer -> Auditor) with deterministic workspace artifact bridge.
+- `swarm-orchestrator`: Multi-node campaign coordination enforcing the Conductor Invariant and native `/swarm` + `specialist-roles` delegation.
+- `goal-with-lease`: Autonomous goal execution with leased delegation boundaries and PSL invariant checks.
 
-### 3. Swarm Telemetry & Testing
-To verify Antigravity agent connectivity across the mesh:
+### 3. Swarm Telemetry & Authentication
+To inspect swarm status and verify Antigravity credentials across the mesh:
 
 ```bash
-knot swarm test local             # Test local agy execution
-knot swarm test laptop            # Probe latency and telemetry to laptop
-knot swarm auth --all             # Verify OAuth credentials across entire fleet
+knot swarm status                 # Inspect active Antigravity swarm state
+knot auth status --all            # Verify OAuth credentials across entire fleet
 ```
 
 ### 4. Multi-Tenant Profile Sandboxing & Fleet Account Switching (`knot auth`)
@@ -169,12 +170,12 @@ Knot Mesh implements local profile sandboxing under `~/.config/knot/auth/` (Issu
 - **Atomic Switching**: `knot auth switch <alias>` atomically repoints the upstream CLI symlink, updating FreeDesktop Secret Service / KWallet without intermediate read race conditions.
 - **Node-Targeted Dispatch**: Switch profiles remotely across the fleet without SSH boilerplate:
   ```bash
-  knot auth rog-ally switch secondary
-  knot auth laptop switch primary
+  knot auth <node_id> switch secondary
+  knot auth <other_node_id> switch primary
   knot auth status --all
   ```
 - **Zero Network Credential Leakage**: Invariant strictly enforced: OAuth tokens and refresh credentials **never** traverse the network. Remote operations execute exclusively via node-local subshells.
-- **Account Tier Support**: Dynamic quota resolution distinguishes between **Google AI Pro** (5h rolling + weekly limit) and **Antigravity Starter Quota** (weekly limit only), ensuring accurate telemetry without phantom limits.
+- **Account Tier Support**: Dynamic quota resolution tracks 5-hour rolling and weekly limits across frontier Gemini 4 model tiers (`Gemini Neon`, `Gemini Helium`, `gemini-4-neon-high`, `gemini-helium-high`).
 - **Zero-Token Live Viewers**:
   - `knot quota live [--compact|--wide]`: Live visualizer for model quota headroom across all nodes.
   - `knot council board [--compact|--wide]`: Real-time streaming mission and peer message board.
@@ -230,7 +231,7 @@ Knot Mesh enforces complete separation between Deskflow KVM pointer multiplexing
 - **Targeted & Fleet-Wide Clipping**:
   ```bash
   # Push text/URL directly to a specific strand's clipboard via stdin pipe:
-  echo "secret_token_or_url" | knot kdeconnect share --target laptop
+  echo "secret_token_or_url" | knot kdeconnect share --target <node_id>
 
   # Broadcast local clipboard contents across all paired strands:
   knot kdeconnect sync-clipboard --all

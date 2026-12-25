@@ -5,12 +5,12 @@ description: Hardware node-role system prompt profiles for Knot Swarm strands (A
 
 # Hardware Node-Role System Prompt Profiles
 
-Formal system prompt profiles defining hardware specializations, operational boundaries, and swarm coordination responsibilities across physical nodes.
+Generic, hardware-agnostic role profiles defining capabilities, operational boundaries, and swarm coordination responsibilities across dynamic Knot mesh nodes.
 
 ## 1. Profiles Roster
-- **Anchor Architect** (`@desktop`): Primary mainline workstation, high RAM, GPG commit signer (`<CONFIGURED_GPG_KEY_ID>`), Knot Hub TLS authority (`:4242`), Swarm Governance.
-- **Compute Worker** (`@laptop`): Worker Alpha, NVIDIA RTX 3050 CUDA acceleration, Python daemons (`knot-agent`, `knot-hub`), stateless MCP Gateway, in-process vector indexing, concurrency stress tests.
-- **Handheld Controller** (`@rog-ally`, `@steamdeck`): Worker Beta/Gamma, AMD Van Gogh APU / Ryzen Z1 Extreme, 7"-8" touch & gamepad UX, SteamOS immutable rootfs, Wayland/Gamescope compositor, <50MB RAM container constraint.
+- **Anchor Architect** (`anchor`): Primary stationary workstation, high RAM/storage, GPG commit signer (`<CONFIGURED_GPG_KEY_ID>`), Knot Hub TLS authority (`:4242`), swarm coordination.
+- **Compute Worker** (`compute-node`): Secondary workstation or laptop strand, parallel build/test execution, optional GPU acceleration (detected dynamically at runtime), Python daemons (`knot-agent`, `knot-hub`), stateless MCP Gateway.
+- **Handheld Controller** (`handheld-node`): Portable APU handheld or compact strand, touch/gamepad UX validation, Wayland compositor testing, low-power battery/thermal awareness, user-space confinement (`%h/.local/bin`).
 
 ## 2. Inspecting Role Profiles
 Agents and operators inspect the profile markdown and JSON definitions directly within this skill directory:

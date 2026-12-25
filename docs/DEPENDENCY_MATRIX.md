@@ -12,9 +12,9 @@
 
 Knot Mesh operates as an orchestration fabric across heterogeneous Linux workstations, laptops, and handheld devices running KDE Plasma 6 on Wayland. Rather than re-implementing low-level protocol engines, Knot Mesh integrates 53 external companion tools, system daemons, runtime interpreters, desktop portals, and shared libraries.
 
-During the 2026-10-21 holistic audit, four concurrent explorer investigations audited both the codebase (`core/`, `bin/`, `systemd/`, `tests/`, `templates/`, `PKGBUILD`, `install.sh`) and live physical mesh hardware:
-- **Anchor Node (`kuasha-z490ud`)**: Local Micro-Star MS-7C95 desktop, EndeavourOS (rolling Arch Linux), kernel `7.2.14-arch1-1`, KDE Plasma 6.8.2.
-- **Handheld Strand Node (`steamdeck` / `psl-0000`)**: Physical Valve Steam Deck LCD (`Jupiter`), repurposed as EndeavourOS (rolling Arch Linux), kernel `7.2.14-arch1-1`, KDE Plasma 6.8.2.
+During the 2026-10-21 holistic audit, the codebase (`core/`, `bin/`, `systemd/`, `tests/`, `templates/`, `PKGBUILD`, `install.sh`) and representative Arch Linux / EndeavourOS KDE Plasma 6 Wayland mesh hardware were audited:
+- **Anchor Node (`anchor`)**: Rolling Arch Linux / EndeavourOS workstation running KDE Plasma 6.8.2 on Wayland.
+- **Handheld Strand Node (`handheld-node`)**: Rolling Arch Linux / EndeavourOS handheld device running KDE Plasma 6.8.2 on Wayland.
 
 This document serves as the master engineering ledger detailing all companion components, their exact probe contracts, empirical version states, breaking change triggers, operational invariants, packaging alignment specifications, and future telemetry architecture.
 
@@ -24,7 +24,7 @@ This document serves as the master engineering ledger detailing all companion co
 
 The following table provides the declarative catalog of the **39 companion tools, system daemons, runtime interpreters, desktop portals, and shared libraries** that are actively integrated and required in the runtime product codebase (`core/`, `bin/`, `systemd/`, `PKGBUILD`, `install.sh`).
 
-| Component Name | Category | Upstream Repository URL | License | Probe Command | Anchored Version Extraction Regex | Desktop Anchor (`kuasha-z490ud`) | Handheld Strand (`steamdeck`) | Min Version | Validated Range | High-Risk Breaking Change Triggers & Citations |
+| Component Name | Category | Upstream Repository URL | License | Probe Command | Anchored Version Extraction Regex | Anchor Node (ref) | Handheld Node (ref) | Min Version | Validated Range | High-Risk Breaking Change Triggers & Citations |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Deskflow** | KVM & Input | `https://github.com/deskflow/deskflow` | GPL-2.0-only | `QT_QPA_PLATFORM=offscreen deskflow-core --version 2>&1 &#124; head -n1` | `^deskflow-core\s+v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `1.27.0-1` | `1.27.0-1` | `1.26.0` | `>=1.26.0 <2.0.0` | Deprecation of externalConfig/externalConfigFile directive in Deskflow.conf; CLI argument changes between deskflow-core and deskflow; libportal InputCapture session revocation. File citations: PKGBUILD:16, install.sh:45-47, core/modules/deskflow.sh:10-753, core/modules/compile_deskflow.py:1-269, systemd/knot-deskflow.service:1-19, bin/knot:784-870. |
 | **KRdp Server** | remote_display_vmon | `https://invent.kde.org/plasma/krdp` | LGPL-2.1-or-later | `QT_QPA_PLATFORM=offscreen /usr/bin/krdpserver --version 2>&1 &#124; head -n1` | `^krdp-server\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `6.8.2-1` | `6.8.2-1` | `6.0.0` | `>=6.0.0` | Upstream plasma/krdp#47 hardcoded metadata cursor mode breaking client cursor visibility; system libKRdp.so.6 upgrade breaking LD_LIBRARY_PATH patch wrapper in /usr/local/lib/knot-vmon. File citations: PKGBUILD:27, core/modules/vmon.sh:4, 51, 94-99, 177-216, bin/knot-vmon-patch-krdp:1-126. |
@@ -38,7 +38,7 @@ The following table provides the declarative catalog of the **39 companion tools
 | **plasma-xdg-desktop-portal-kde** | portals_input | `https://invent.kde.org/plasma/xdg-desktop-portal-kde` | LGPL-2.0-or-later | `pacman -Q xdg-desktop-portal-kde 2>&1 &#124; awk '{print $2}'` | `^([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `6.8.2-1` | `6.8.2-1` | `6.0.0` | `>=6.0.0` | D-Bus notification spam on session restore; systemd unit activation order race condition with xdg-desktop-portal.conf. File citations: systemd/knot-deskflow.service:4-5, core/modules/deskflow.sh:358-382, 714-721, core/modules/doctor.sh:107-143. |
 | **OpenSSH** | transport_remote_exec | `https://github.com/openssh/openssh-portable` | BSD-3-Clause | `ssh -V 2>&1` | `OpenSSH_([0-9]+\.[0-9]+(?:p[0-9]+)?)` | `10.6p1-2` | `10.6p1-1` | `8.7p1` | `>=8.7p1` | ControlPath 108-byte sockaddr_un buffer overflow if %C hash is replaced by long paths; sshd_config.d drop-in support requirement; deprecation of legacy RSA keys. File citations: PKGBUILD:13, install.sh:36, core/modules/ssh.sh:14-293, bin/knot:385, 587, 726, 747, tests/test_exec_parallel.sh:28-120. |
 | **Rsync** | transport_remote_exec | `https://github.com/WayneD/rsync` | GPL-3.0-only | `rsync --version 2>&1 &#124; head -n1` | `rsync\s+version\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `3.5.1-3` | `3.5.1-2` | `3.1.0` | `>=3.1.0` | Argument parsing shifts between --protect-args and --old-args on whitespace paths; absence on minimal handhelds mitigated by streaming tar fallback. File citations: core/modules/swarm_sync.sh:61-120, bin/knot:2047-2056, tests/test_swarm_sync.sh:96-160. |
-| **Socat** | Socket Triage & Probing | `http://www.dest-unreach.org/socat/` | GPL-2.0-only | `socat -V 2>&1 &#124; head -n2` | `socat\s+version\s+([0-9a-zA-Z.]+)` | `1.8.1.3-1` | `1.8.1.3-1` | `1.7.4` | `>=1.7.4` | SYN timeout hang if connect-timeout parameter is omitted; STDIO socket bridging syntax. File citations: core/resolver.sh:124, 300, 360, docs/RELEASES_DIFF_LEDGER.md:439. |
+| **Socat** | Socket Triage & Probing | `http://www.dest-unreach.org/socat/` | GPL-2.0-only | `socat -V 2>&1 &#124; head -n2` | `socat\s+version\s+([0-9a-zA-Z.]+)` | `1.8.1.3-1` | `1.8.1.3-1` | `1.7.4` | `>=1.7.4` | SYN timeout hang if connect-timeout parameter is omitted; STDIO socket bridging syntax. File citations: core/resolver.sh:124, 300, 360. |
 | **Netcat (nc)** | Socket Triage & Probing | `https://netcat.sourceforge.net/` | GPL-2.0-only | `nc -h 2>&1 &#124; head -n1` | `(?:GNU\s+[Nn]etcat\s+&#124;version\s+)([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `0.7.1-12` | `None` | `0.7.1` | `>=0.7.1` | Flag incompatibility between openbsd-netcat (-z -n -w) and gnu-netcat (rejects combined -z -n -w); absent on stock SteamOS baseline reference. File citations: core/resolver.sh:116-121, 298, 357, bin/knot:419-422. |
 | **KDE Connect** | desktop_integration | `https://invent.kde.org/network/kdeconnect-kde` | GPL-2.0-or-later | `kdeconnect-cli --version 2>&1 &#124; head -n1` | `kdeconnect-cli\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `26.08.3-1` | `26.08.3-1` | `24.02.0` | `>=24.02.0` | qdbus vs qdbus6 tool renaming; org.kde.kdeconnect.daemon.devices D-Bus method signature drift (takes 2 bools in modern releases); network refresh terminating active Virtual Monitor streams. File citations: PKGBUILD:26, systemd/knot-kdeconnect-reconcile.service:1-12, core/modules/kdeconnect.sh:19-1231, core/modules/vmon.sh:68-836. |
 | **iproute2** | transport_remote_exec | `https://git.kernel.org/pub/scm/network/iproute2/iproute2.git` | GPL-2.0-only | `ip -V 2>&1 &#124; head -n1` | `iproute2-?([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `7.2.0-1` | `7.2.0-1` | `6.0.0` | `>=6.0.0` | ip -o link show syntax changes; ss listening socket table output parsing in knot doctor. File citations: PKGBUILD:15, install.sh:36, core/lib.sh:138, core/modules/doctor.sh:220. |
@@ -49,7 +49,7 @@ The following table provides the declarative catalog of the **39 companion tools
 | **Python 3** | runtime_interpreter | `https://github.com/python/cpython` | Python-2.0 | `/usr/bin/python3 --version 2>&1 &#124; head -n1` | `^Python\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `3.14.8` | `3.14.7` | `3.10.0` | `>=3.10.0` | PEP 585 / PEP 604 type syntax (dict[str, Any] &#124; None); removal of deprecated standard libraries in Python 3.14; PSL AST integrity check prohibiting swallowed exceptions. File citations: PKGBUILD:10, install.sh:36, core/palette.py, core/hub/*.py, core/mcp/*.py, bin/knot-stripd. |
 | **PyQt6** | runtime_interpreter | `https://riverbankcomputing.com/software/pyqt/` | GPL-3.0-only | `/usr/bin/python3 -c 'import PyQt6.QtCore; print(PyQt6.QtCore.PYQT_VERSION_STR)' 2>&1` | `^([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `6.8.0-1` | `6.7.1-1` | `6.5.0` | `>=6.5.0` | QtQuick / QML plugin loading failures in wayland layer shell environments; knot-stripd GUI execution. File citations: PKGBUILD:11, bin/knot-stripd:34-36. |
 | **layer-shell-qt** | desktop_integration | `https://invent.kde.org/plasma/layer-shell-qt` | LGPL-2.1-or-later | `pacman -Q layer-shell-qt 2>&1 &#124; awk '{print $2}'` | `^([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `6.8.0-1` | `6.7.5-1` | `6.0.0` | `>=6.0.0` | Wayland layer-shell protocol version mismatch causing window surface binding failure. File citations: PKGBUILD:12, bin/knot-stripd. |
-| **jq** | json_stream | `https://github.com/jqlang/jq` | MIT | `jq --version 2>&1 &#124; head -n1` | `^jq-([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `1.8.2-1` | `1.8.2-1` | `1.6` | `>=1.6` | Missing in PKGBUILD depends and install.sh required_cmds; usage of advanced filters (.. &#124; objects, @tsv, to_entries[]?) across lib.sh, auth.sh, council.sh, and hub.sh fails immediately on minimal hosts without jq. File citations: core/lib.sh:242, core/modules/auth.sh:138, core/modules/hub.sh:237, core/modules/council.sh:173. |
+| **jq** | json_stream | `https://github.com/jqlang/jq` | MIT | `jq --version 2>&1 &#124; head -n1` | `^jq-([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `1.8.2-1` | `1.8.2-1` | `1.6` | `>=1.6` | Required core dependency declared in `PKGBUILD` (`jq>=1.6`) and `install.sh` (`required_cmds`). Usage of advanced filters (`.. &#124; objects`, `@tsv`, `to_entries[]?`) across `lib.sh`, `auth.sh`, `council.sh`, and `hub.sh` requires jq >= 1.6. File citations: PKGBUILD:19, install.sh:36, core/lib.sh:242, core/modules/auth.sh:138, core/modules/hub.sh:237, core/modules/council.sh:173. |
 | **systemd** | service_management | `https://github.com/systemd/systemd` | LGPL-2.1-or-later | `systemctl --version 2>&1 &#124; head -n1` | `^systemd\s+([0-9]+(?:\.[0-9]+)?)` | `262 (262.1-1-arch)` | `262 (262-1-arch)` | `250` | `>=250` | %h user-home specifier expansion in ExecStart directives; systemd-run --user --pipe environment isolation; journalctl --user-unit streaming in strip daemon. File citations: systemd/knot-*.service, core/modules/antigravity.sh:101-108, core/hub/agent.py:476. |
 | **pacman** | packaging_container | `https://gitlab.archlinux.org/pacman/pacman` | GPL-2.0-or-later | `pacman -V 2>&1 &#124; grep -i pacman &#124; head -n1` | `Pacman\s+v([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `7.1.0 (libalpm 16.0.1)` | `7.1.0 (libalpm 16.0.1)` | `6.0.0` | `>=6.0.0` | Pacman 7.0 download engine refactor; mirrorlist distribution over swarm sync. File citations: install.sh:54, core/modules/swarm_sync.sh:607-674, PKGBUILD. |
 | **Flatpak** | packaging_container | `https://github.com/flatpak/flatpak` | LGPL-2.1-or-later | `flatpak --version 2>&1 &#124; head -n1` | `^Flatpak\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `1.18.4` | `1.18.4` | `1.14.0` | `>=1.14.0` | flatpak permission-set kde-authorized table format shifts; permission db corruption. File citations: core/modules/deskflow.sh:384-389, core/modules/doctor.sh:966-972. |
@@ -63,8 +63,8 @@ The following table provides the declarative catalog of the **39 companion tools
 | **git** | transport_remote_exec | `https://github.com/git/git` | GPL-2.0-only | `git --version 2>&1 &#124; head -n1` | `^git\s+version\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `2.56.0-1` | `2.56.0-1` | `2.30.0` | `>=2.30.0` | git-worktree lockfile contention and orphan worktrees; safe.directory ownership checks across mesh. File citations: install.sh:36, 75, core/gitops.sh:1-450, bin/knot:worktree. |
 | **GitHub CLI (gh)** | packaging_container | `https://github.com/cli/cli` | MIT | `gh --version 2>&1 &#124; head -n1` | `^gh\s+version\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `2.102.0-1` | `2.102.0-1` | `2.40.0` | `>=2.40.0` | gh release create and gh release edit pre-release flag changes; token authentication scopes. |
 | **Spectacle** | desktop_integration | `https://invent.kde.org/plasma/spectacle` | LGPL-2.0-or-later | `QT_QPA_PLATFORM=offscreen spectacle --version 2>&1 &#124; head -n1` | `^spectacle\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `6.8.0-1` | `6.7.5-1` | `24.02.0` | `>=24.02.0` | Crashes with SIGABRT over headless SSH without QT_QPA_PLATFORM=offscreen. |
-| **webkit2gtk-4.1** | desktop_integration | `https://webkitgtk.org/` | LGPL-2.1-or-later | `pkg-config --modversion webkit2gtk-4.1 2>&1` | `^([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `2.48.2-1` | `2.46.6-1` | `2.40.0` | `>=2.40.0` | WebKit IPC crashes if webview hardware acceleration fails on Wayland; required for Knot Kafe Tauri v2 desktop container. File citations: PKGBUILD:24. |
-| **GTK 3** | desktop_integration | `https://gitlab.gnome.org/GNOME/gtk` | LGPL-2.1-or-later | `pkg-config --modversion gtk+-3.0 2>&1` | `^([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `3.24.48-1` | `3.24.43-1` | `3.24.0` | `>=3.24.0` | System tray icon protocol differences between AppIndicator and StatusNotifierItem under KDE Plasma 6. File citations: PKGBUILD:25. |
+| **webkit2gtk-4.1** | desktop_integration | `https://webkitgtk.org/` | LGPL-2.1-or-later | `pkg-config --modversion webkit2gtk-4.1 2>&1` | `^([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `2.48.2-1` | `2.46.6-1` | `2.40.0` | `>=2.40.0` | WebKit IPC crashes if webview hardware acceleration fails on Wayland; only needed for quarantined `labs/kafe/` Tauri v2 desktop lab (decoupled from core headless `PKGBUILD`). File citations: labs/kafe/README.md. |
+| **GTK 3** | desktop_integration | `https://gitlab.gnome.org/GNOME/gtk` | LGPL-2.1-or-later | `pkg-config --modversion gtk+-3.0 2>&1` | `^([0-9]+\.[0-9]+(?:\.[0-9]+)?)` | `3.24.48-1` | `3.24.43-1` | `3.24.0` | `>=3.24.0` | System tray icon protocol differences between AppIndicator and StatusNotifierItem under KDE Plasma 6; only needed for quarantined `labs/kafe/` desktop lab. File citations: labs/kafe/README.md. |
 
 ---
 
@@ -131,8 +131,8 @@ The holistic audit established seven fundamental operational invariants governin
   3. `deskflow-core` is invoked with `--new-instance -s ~/.config/Deskflow/Deskflow.conf`, ensuring full compatibility across 1.26 and 1.27 mesh nodes.
 
 ### 4.4 Jq Dependency Packaging Invariant
-* **Problem**: `jq` is heavily utilized across `core/lib.sh`, `core/modules/auth.sh`, `core/modules/hub.sh`, `core/modules/council.sh`, `core/modules/antigravity.sh`, and test suites for manifest parsing, `@tsv` formatting, and JSON generation. Despite its ubiquitous presence, previous package manifests omitted `jq` from `PKGBUILD` `depends` and `install.sh` `required_cmds`.
-* **Invariant Rule**: `jq>=1.6` is a non-negotiable core runtime dependency. It must be strictly declared in `PKGBUILD` `depends` and `install.sh` `required_cmds`.
+* **Context**: `jq` is heavily utilized across `core/lib.sh`, `core/modules/auth.sh`, `core/modules/hub.sh`, `core/modules/council.sh`, `core/modules/antigravity.sh`, and test suites for manifest parsing, `@tsv` formatting, and JSON generation.
+* **Invariant Rule**: `jq>=1.6` is a mandatory core runtime dependency and is enforced in both `PKGBUILD` `depends` (line 19) and `install.sh` `required_cmds` (line 36).
 
 ### 4.5 ControlMaster 108-Byte Socket Path Safety (`cm_%C`)
 * **Problem**: The Linux kernel limits UNIX domain socket paths (`sockaddr_un.sun_path`) to strictly 108 characters. Older SSH multiplexing configurations using templates like `ControlPath ~/.ssh/cm_%r@%h:%p` easily exceed 108 bytes when hostnames or domains are long, causing `bind(): File name too long` and breaking remote execution.
@@ -162,18 +162,18 @@ The holistic audit established seven fundamental operational invariants governin
 
 ## 5. Node Operating System Ground Truth & Hardware Contrast
 
-| Dimension | Anchor Workstation (`kuasha-z490ud`) | Handheld Strand (`steamdeck` / `psl-0000`) | Stock Valve SteamOS 3.x (Baseline Reference) |
+| Dimension | Anchor Workstation (`anchor`) | Handheld Strand (`handheld-node`) | Stock Immutable Handheld Baseline (Reference) |
 | :--- | :--- | :--- | :--- |
-| **Chassis & Model** | Micro-Star International MS-7C95 | Valve Steam Deck LCD (`Jupiter`, Hardware Version 1) | Valve Steam Deck LCD / OLED |
-| **Kernel & Release** | Linux `7.2.11-zen1-1-zen` (Zen SMP) | Linux `7.2.9-arch1-1` (Arch SMP) | Linux 5.13 / 6.1 / 6.5 (Valve custom kernel) |
-| **Operating System** | EndeavourOS (rolling Arch base) | EndeavourOS (rolling Arch base) | Valve SteamOS 3.5+ (Holo) |
-| **Filesystem & Mount** | Read-write Btrfs on encrypted LUKS NVMe (`rw,relatime,ssd`) | Read-write Btrfs on NVMe (`rw,relatime,compress=zstd:1`) | A/B read-only rootfs (`ro`), overlayfs `/var` |
-| **Immutability Lock** | None (`steamos-readonly` absent) | None (`steamos-readonly` absent; repurposed rw) | Enforced (`steamos-readonly enable`) |
+| **Chassis & Model** | Generic x86_64 Workstation | Generic x86_64 Handheld PC (repurposed rw) | Stock Steam Deck LCD / OLED |
+| **Kernel & Release** | Rolling Arch Linux (e.g. `6.x` / `7.x` SMP) | Rolling Arch Linux (e.g. `6.x` / `7.x` SMP) | Valve custom immutable kernel |
+| **Operating System** | Arch Linux / EndeavourOS (rolling) | Arch Linux / EndeavourOS (rolling) | Valve SteamOS 3.5+ (Holo) |
+| **Filesystem & Mount** | Read-write root filesystem | Read-write root filesystem | A/B read-only rootfs (`ro`), overlayfs `/var` |
+| **Immutability Lock** | None | None | Enforced (`steamos-readonly enable`) |
 | **User Space Confinement** | `%h/.local/bin`, `~/.config/knot` | `%h/.local/bin`, `~/.config/knot` | Mandatory `%h/.local/bin` (root `/usr` write forbidden) |
-| **Desktop Environment** | KDE Plasma 6.8.2 Wayland (`wayland-0`) | KDE Plasma 6.8.2 Wayland (`wayland-1`) | KDE Plasma 5.27 (Gaming mode: Gamescope session) |
+| **Desktop Environment** | KDE Plasma 6.8.2 Wayland (`wayland-0`) | KDE Plasma 6.8.2 Wayland | KDE Plasma (Gaming mode: Gamescope session) |
 | **KVM Package** | `deskflow 1.27.0-1` | `deskflow 1.27.0-1` | Flatpak / user-compiled `deskflow` |
 | **VMon Host Package** | `krdp 6.8.2-1` | `krdp 6.8.2-1` | Flatpak / custom runtime |
-| **Terminal Multiplexer** | `kitty 0.49.2-1` | None (uses Konsole / headless) | Konsole (Stock) |
+| **Terminal Multiplexer** | `kitty 0.49.2-1` | Optional (Konsole / headless) | Konsole (Stock) |
 | **Port Probing Binary** | `gnu-netcat 0.7.1` + `socat 1.8.1.3` | `socat 1.8.1.3` (`nc` absent) | `socat` / busybox netcat |
 
 ---
@@ -185,8 +185,9 @@ To ensure package reproducibility and eliminate hidden runtime dependency failur
 ### 6.1 Updated `PKGBUILD` Dependencies Block
 
 ```bash
-# Mandatory Core Dependencies
+# Mandatory Core Dependencies (matches PKGBUILD)
 depends=(
+    'git'
     'python'
     'python-pyqt6'
     'layer-shell-qt'
@@ -199,13 +200,11 @@ depends=(
     'jq>=1.6'
 )
 
-# Optional Feature Enhancements
+# Optional Feature Enhancements (matches PKGBUILD)
 optdepends=(
     'kscreen-doctor: Wayland display auto-discovery on KDE Plasma 6'
     'wlr-randr: Wayland display auto-discovery for wlroots compositors'
     'libnotify: Desktop notification support for KVM cursor locking'
-    'webkit2gtk-4.1: Knot Kommand Kafe Tauri v2 native desktop container'
-    'gtk3: Native system tray and Wayland/X11 container support'
     'kdeconnect: Full-mesh clipboard synchronization and Wayland Virtual Monitor signaling'
     'krdp: Wayland headless virtual display creation and RDP streaming (host)'
     'krdc: Wayland remote desktop client for Virtual Monitor rendering (client)'
@@ -252,7 +251,7 @@ The catalog is defined as an extensible JSON schema covering:
 When strand nodes check in with the central Anchor Hub (`core/hub/agent.py` -> `core/hub/hub.py`), the agent will probe local companions against `companions.json` and report an authenticated JSON telemetry payload:
 ```json
 {
-  "node_id": "steamdeck",
+  "node_id": "handheld-node",
   "reported_at": "2026-10-21T16:20:00Z",
   "companions": {
     "deskflow": { "installed": true, "version": "1.26.0", "status": "COMPATIBLE" },

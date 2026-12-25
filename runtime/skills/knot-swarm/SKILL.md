@@ -1,64 +1,68 @@
 ---
 name: knot-swarm
-description: Complete coordination skill for the Knot Swarm mesh. Covers zero-token remote command execution, consolidated topology inspection, Linda Tuplespace batch fanouts, barrier joins, and hardware acceleration roles. Use whenever coordinating tasks across desktop, laptop, or steamdeck.
+description: Coordination skill for the Knot Swarm mesh. Covers zero-token remote command execution, consolidated topology inspection, the 4 canonical MCP tools, and dynamic hardware role routing across configured mesh nodes.
 ---
 
 # Knot Swarm Coordination Skill
 
-This skill guides autonomous agents across the Knot mesh to operate with maximum efficiency, zero token waste, and proper hardware acceleration routing.
+Guides autonomous agents across the Knot mesh to operate with maximum efficiency, zero token waste, and dynamic capability-based routing.
 
 ---
 
-## 1. Golden Rule: Zero-Token CLI vs. Autonomous Task Delegation
+## 1. Golden Rule: Zero-Token CLI vs. Autonomous Delegation
 
 Before triggering any remote operation, choose the right execution path:
 
-| Scenario | Tool to Use | Token Burn on Target | Latency |
+| Scenario | Mechanism to Use | Token Burn on Target | Latency |
 | :--- | :--- | :---: | :---: |
-| **Deterministic Command** (e.g. `free -m`, `nvidia-smi`, `git pull`, `cargo build`, `pacman -S`, running benchmarks) | `knot_exec_command(target, command)` | **0 Tokens** | < 150 ms |
-| **Autonomous Reasoning** (e.g. debugging complex failure, refactoring codebase, multi-step problem solving) | `knot_task_fanout(tasks, barrier_task)` or `knot_task_post(prompt, target_plane)` | Full LLM Turn | Minutes |
+| **Deterministic Command** (e.g. `free -m`, `git pull`, `cargo build`, `pacman -S`, test runs) | `knot_exec_command(target, command)` or `knot exec [-P]` | **0 Tokens** | < 150 ms |
+| **Autonomous Reasoning** (e.g. debugging complex failures, multi-file refactors) | Native `/swarm` + `specialist-roles` or `knot task post` / `knot council` | Active LLM Turn | Minutes |
 
 > [!IMPORTANT]
-> **NEVER** post an autonomous task (`knot_task_post`) just to execute a shell command, check a file, or inspect system metrics on another machine. Use `knot_exec_command` to avoid burning hundreds of thousands of tokens.
+> **NEVER** spin up an autonomous LLM task just to run a shell command, inspect a file, or check system metrics on another machine. Use `knot_exec_command` (or `knot exec`) to avoid unnecessary token consumption.
 
 ---
 
-## 2. Single-Turn Swarm Topology (`knot_swarm_topology`)
+## 2. Canonical MCP Tool Suite (4 Tools)
 
-Do not make iterative queries or inspect raw schema JSONs to understand the swarm. Call `knot_swarm_topology` once:
-- Returns online/offline status and IP addresses for all nodes.
-- Shows assigned LLM models (e.g. `gemini-3.1-pro-high` on desktop, `gemini-3.8-flash-high` on laptop/deck).
-- Lists GPU hardware backends (NVIDIA CUDA, AMD ROCm/Vulkan, APU UMA).
-- Summarizes 5-hour and weekly token quotas.
+The Knot MCP Gateway (`core/mcp/gateway.py`) exposes exactly 4 stateless tools:
+
+1. **`knot_node_status`**: Inspect mesh health, reachability, architecture, and dynamic capability tags across all registered nodes.
+2. **`knot_quota_matrix`**: Inspect remaining 5-hour and weekly frontier Gemini 4 (`Gemini Neon`, `Gemini Helium`) quota budgets across all registered nodes.
+3. **`knot_exec_command`**: Execute shell commands directly across the mesh (`<node_id>` or `--all`) via SSH transport with **0 tokens burned** on the target.
+4. **`knot_swarm_topology`**: Consolidated single-turn snapshot of online nodes, resolved IPs, assigned models (e.g. `gemini-4-neon-high`, `gemini-helium-high`), active activity, and quotas.
+
+Call `knot_swarm_topology` once instead of iteratively probing individual manifests.
 
 ---
 
-## 3. Hardware Specialization & Routing
+## 3. Dynamic Hardware Role Routing
 
-| Node ID | Hardware & Accelerators | Primary Role | Target Plane Tag |
-| :--- | :--- | :--- | :--- |
-| **`@desktop`** | Intel Core i7 (16 threads), 32 GB RAM, AMD RX 6600 XT (8 GB), Fast Gen4 NVMe | Mesh Anchor, Coordinator, heavy compiling, primary storage | `desktop`, `general`, `any` |
-| **`@laptop`** | Intel Core i5, 16 GB RAM, NVIDIA RTX 3050 (4 GB GDDR6, CUDA) | CUDA compute, PyTorch inference, GPU model offload (`ggml-cuda`) | `laptop`, `gpu_cuda`, `rtx_3050` |
-| **`@steamdeck`** | AMD Van Gogh Zen2/RDNA2 APU, 16 GB Unified LPDDR5 | Low-power handheld testbed, Vulkan/RADV compute, portable node | `steamdeck`, `handheld_display` |
+Node identities and hardware capabilities are resolved dynamically from `~/.config/knot/swarms/<swarm_id>/nodes/` — never hardcoded:
+
+| Role | Typical Capabilities | Routing Guidance |
+| :--- | :--- | :--- |
+| **`anchor`** | High RAM/storage, Hub TLS authority (`:4242`), GPG signer | Coordinator, synthesis, merge gates, heavy storage |
+| **`compute-node`** | Multi-core CPU, optional discrete GPU (detected at runtime) | Parallel builds, automated test suites, GPU jobs |
+| **`handheld-node`** | Compact APU, touch/gamepad display, Wayland compositor | Compact UX validation, Wayland/input tests, HUD monitoring |
 
 ---
 
 ## 4. Zero-Token Remote Command Execution (`knot_exec_command`)
 
-Executes commands via SSH transport directly on target machines with full exit code, stdout, and stderr returned:
+Executes commands via OpenSSH ControlMaster multiplexing (`~/.cache/knot/ssh/cm_%C`) directly on target nodes with exit code, stdout, and stderr returned:
 
 ```json
-// Example: Inspect memory and CUDA GPU on laptop with 0 tokens burned
 {
   "name": "knot_exec_command",
   "arguments": {
-    "target": "laptop",
-    "command": "free -h && nvidia-smi --query-gpu=name,memory.total,memory.free --format=csv,noheader"
+    "target": "<node_id>",
+    "command": "free -h && uname -a"
   }
 }
 ```
 
-Broadcast across all nodes:
+Broadcast across all online nodes:
 ```json
 {
   "name": "knot_exec_command",
@@ -69,56 +73,20 @@ Broadcast across all nodes:
 }
 ```
 
----
-
-## 5. Linda Tuplespace Task Fanout & Barrier Synchronization
-
-When distributed autonomous reasoning IS required, use `knot_task_fanout` to post parallel subtasks and automatically hold a barrier synthesizer task in `BLOCKED_ON_DEPS` until all workers finish:
-
-```json
-{
-  "name": "knot_task_fanout",
-  "arguments": {
-    "tasks": [
-      {
-        "title": "CUDA Optimization",
-        "target_plane": "laptop",
-        "prompt": "Evaluate CUDA matrix performance using local llama-bench."
-      },
-      {
-        "title": "Vulkan Handheld Benchmark",
-        "target_plane": "steamdeck",
-        "prompt": "Evaluate Van Gogh APU inference using Vulkan backend."
-      }
-    ],
-    "barrier_task": {
-      "title": "Swarm Benchmark Synthesis",
-      "target_plane": "desktop",
-      "prompt": "Synthesize the benchmark results from @laptop and @steamdeck, write comparison table, and store in Memory Palace."
-    }
-  }
-}
+For shell-based parallel fanout, use:
+```bash
+knot exec -P --all "<command>"
 ```
-
-To wait for results:
-- Call `knot_task_wait(task_id)` on the `barrier_task.id` to block until the entire pipeline is complete and receive the final synthesized output.
 
 ---
 
-## 6. Decentralized Memory Palace Persistence
+## 5. Blackboard Tasks & Coordinated Verification
 
-Persist durable findings, benchmark tables, and architecture decisions in Knot Memory Palace (Embedded SQLite):
-```json
-{
-  "name": "knot_memory_store",
-  "arguments": {
-    "wing": "benchmarks",
-    "hall": "gemma4",
-    "drawer": "swarm_results",
-    "title": "Gemma-4 Multi-Node Swarm Evaluation",
-    "content": "Detailed markdown report with tok/s, CUDA acceleration metrics, and memory usage.",
-    "importance": 0.9,
-    "tags": ["gemma4", "cuda", "vulkan", "benchmark"]
-  }
-}
+For background asynchronous tasks coordinated through Knot Hub (`:4242`):
+```bash
+knot task post "<prompt>" [--plane <role>] [--title <title>]
+knot task list [status]
+knot task wait <task_id>
 ```
+
+For interactive multi-agent campaigns inside Antigravity, delegate via native `/swarm` + `specialist-roles` (Agyis Harness v2). Durable findings belong in Git-tracked documentation or operator artifacts — not obsolete external memory stores.

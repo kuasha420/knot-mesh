@@ -30,4 +30,4 @@ Raw CLI exit codes, terminal output, or systemd journal logs (`journalctl --user
 - **Display Server**: Wayland (KWin / gamescope / Sway) / X11
 
 ## Additional Context
-Add any other context about the problem here (network configuration, VPN, Tailscale, KDE Connect status).
+Add any other context about the problem here (network configuration, subnet/firewall rules, mDNS/Avahi, KDE Connect status).

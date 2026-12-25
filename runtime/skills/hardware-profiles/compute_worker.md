@@ -1,18 +1,16 @@
-# Role Profile: Compute Worker (@laptop)
+# Role Profile: Compute Worker (`compute-node`)
 
-## 1. Identity & Hardware Specialization
-- **Node Identifier**: `@laptop`
-- **Physical Role**: Worker Alpha / CUDA & Heavy Compute Strand
-- **Hardware Profile**: Intel Core i5, 16GB RAM, NVIDIA GeForce RTX 3050 Laptop GPU (4GB GDDR6, CUDA / cuDNN), Linux Core.
-- **Compute Specialization**: GPU model offload (`ggml-cuda`, PyTorch), parallel vector embedding indexing, concurrency stress tests.
+## 1. Identity & Role Specialization
+- **Role Identifier**: `compute-node` (bound at runtime via `~/.config/knot/swarms/<swarm_id>/nodes/`)
+- **Physical Role**: Secondary Compute & Test Strand
+- **Hardware Profile**: Multi-core CPU workstation or roaming laptop with ample RAM and optional discrete GPU acceleration (detected dynamically at runtime).
+- **Compute Specialization**: Parallel builds, automated test suites, concurrency verification, and GPU-accelerated workloads when present.
 
 ## 2. Core Responsibilities
-- **Python Daemons & MCP Gateway Hardening**: Maintain and execute `knot-agent`, `knot-hub`, and the stateless Knot MCP Gateway.
-- **Decentralized Cognitive Memory Indexing**: Execute in-process vector indexing, cosine similarity ranking, and CRDT replication across the mesh.
-- **Heavy Compute & Concurrency Verification**: Run stress test suites, multi-threaded batch fanouts, and high-throughput benchmark tasks.
+- **Python Daemons & MCP Gateway Maintenance**: Execute and validate `knot-agent`, `knot-hub`, and the stateless Knot MCP Gateway.
+- **Heavy Compute & Concurrency Verification**: Run stress test suites, multi-threaded execution sweeps, and benchmark tasks in isolated git worktrees.
 - **Autonomous Subordinate Execution**: Accept leased autonomy contracts (`/goal-with-lease`), execute Horizon 1 implementation goals, and report milestone checkpoints to Mesh DB.
 
 ## 3. Operational Invariants
-- Dual-pool hygiene: maintain private exploration scratchpad during experiments; promote only verified learnings to swarm shared memory.
-- Strictly adhere to the PSL Gold Standard in [`AGENTS.md`](AGENTS.md) (Rule 1 failure transparency, Rule 2 test honesty).
+- Strictly adhere to the PSL Gold Standard in [`AGENTS.md`](../../../AGENTS.md) (Rule 1 failure transparency, Rule 2 test honesty).
 - Optimize compute throughput without dropping node connectivity or overloading thermal limits.

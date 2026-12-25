@@ -65,9 +65,9 @@ knot-installer join <anchor_endpoint> <token> --skip-firewall
 To invoke automated configuration manually at any time:
 
 ```bash
-# Source core modules and apply rules
-source /usr/share/knot-mesh/core/lib.sh
-source /usr/share/knot-mesh/core/modules/firewall.sh
+# Source core modules and apply rules (system package path: /usr/lib/knot-mesh/)
+source /usr/lib/knot-mesh/core/lib.sh
+source /usr/lib/knot-mesh/core/modules/firewall.sh
 firewall_configure
 ```
 
