@@ -4,8 +4,12 @@ set -euo pipefail
 # Knot - Multi-Device Mesh Orchestrator CLI
 
 KNOT_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-KNOT_VERSION="1.0.0-rc6"
 source "$KNOT_ROOT/core/lib.sh"
+if [ -r "$KNOT_ROOT/VERSION" ]; then
+  KNOT_VERSION="$(tr -d '[:space:]' < "$KNOT_ROOT/VERSION")"
+fi
+KNOT_VERSION="${KNOT_VERSION:-1.0.0-rc6}"
+export KNOT_VERSION
 source "$KNOT_ROOT/core/gitops.sh"
 source "$KNOT_ROOT/core/modules/ssh.sh"
 source "$KNOT_ROOT/core/modules/firewall.sh"
@@ -25,6 +29,85 @@ source "$KNOT_ROOT/core/modules/topology.sh"
 source "$KNOT_ROOT/core/modules/swarm_sync.sh"
 source "$KNOT_ROOT/core/modules/council.sh"
 source "$KNOT_ROOT/core/modules/node.sh"
+
+knot_list_swarm_nodes() {
+  local exclude_anchor=0
+  local excl_anchor_id=""
+  local excl_anchor_host=""
+  local excl_local_host=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --strands-only)
+        exclude_anchor=1
+        shift
+        ;;
+      --anchor-id)
+        excl_anchor_id="${2:-}"
+        shift 2
+        ;;
+      --anchor-host)
+        excl_anchor_host="${2:-}"
+        shift 2
+        ;;
+      --local-host)
+        excl_local_host="${2:-}"
+        shift 2
+        ;;
+      *)
+        shift
+        ;;
+    esac
+  done
+
+  local nodes_dirs=()
+  local active_dir=""
+  if active_dir="$(knot_get_nodes_dir 2>&1)" && [ -n "$active_dir" ] && [ -d "$active_dir" ]; then
+    nodes_dirs+=("$active_dir")
+  else
+    local user_home=""
+    if user_home="$(knot_detect_user_home 2>&1)" && [ -n "$user_home" ]; then
+      for d in "$user_home/.config/knot/swarms"/*/nodes /etc/knot/swarms.d/*/nodes; do
+        [ -d "$d" ] || continue
+        nodes_dirs+=("$d")
+      done
+    fi
+  fi
+
+  local seen=()
+  for ndir in "${nodes_dirs[@]}"; do
+    for manifest in "$ndir/"*.json; do
+      [ -e "$manifest" ] || continue
+      local n_id="" n_role="" n_host=""
+      if command -v jq >/dev/null; then
+        n_id="$(jq -r '.id // empty' "$manifest")"
+        n_role="$(jq -r '.role // empty' "$manifest")"
+        n_host="$(jq -r '.hostname // empty' "$manifest")"
+      else
+        n_id="$(awk -F'"' '/"id":/ {print $4; exit}' "$manifest")"
+        n_role="$(awk -F'"' '/"role":/ {print $4; exit}' "$manifest")"
+        n_host="$(awk -F'"' '/"hostname":/ {print $4; exit}' "$manifest")"
+      fi
+      [ -n "$n_id" ] || continue
+      if [ "$exclude_anchor" -eq 1 ]; then
+        if [ "$n_role" = "anchor" ] || { [ -n "$excl_anchor_id" ] && [ "$n_id" = "$excl_anchor_id" ]; } || { [ -n "$excl_anchor_host" ] && [ "$n_host" = "$excl_anchor_host" ]; } || { [ -n "$excl_local_host" ] && { [ "$n_id" = "$excl_local_host" ] || [ "$n_host" = "$excl_local_host" ]; }; }; then
+          continue
+        fi
+      fi
+      local dup=0 existing
+      for existing in "${seen[@]:-}"; do
+        if [ "$existing" = "$n_id" ]; then
+          dup=1
+          break
+        fi
+      done
+      if [ "$dup" -eq 0 ]; then
+        seen+=("$n_id")
+        echo "$n_id"
+      fi
+    done
+  done
+}
 
 cmd_onboard() {
   local node_id="${1:-}"
@@ -1477,7 +1560,7 @@ cmd_shutdown() {
         echo "  knot shutdown [target] [options]"
         echo ""
         echo "Targets:"
-        echo "  local, desktop, laptop, steamdeck, or --all (default: local)"
+        echo "  local, <node_id> (from active swarm manifest), or --all (default: local)"
         echo ""
         echo "Options:"
         echo "  -d, --delay <time>   Delay before shutdown (e.g. '5m', '10', '60s', 'now'; default: now)"
@@ -1526,8 +1609,8 @@ cmd_shutdown() {
         target="--all"
         shift
         ;;
-      local|desktop|laptop|steamdeck)
-        target="$1"
+      local)
+        target="local"
         shift
         ;;
       *)
@@ -1535,7 +1618,23 @@ cmd_shutdown() {
           knot_log_err "Unknown shutdown option: $1"
           return 1
         else
+          local swarm_nodes=()
+          while IFS= read -r _sn; do
+            [ -n "$_sn" ] && swarm_nodes+=("$_sn")
+          done < <(knot_list_swarm_nodes)
           target="$1"
+          if [ ${#swarm_nodes[@]} -gt 0 ]; then
+            local _matched=0 _cand
+            for _cand in "${swarm_nodes[@]}"; do
+              if [ "$_cand" = "$target" ]; then
+                _matched=1
+                break
+              fi
+            done
+            if [ "$_matched" -eq 0 ]; then
+              knot_log_warn "Target '$target' not listed in active swarm nodes (${swarm_nodes[*]}); proceeding with direct SSH lookup."
+            fi
+          fi
           shift
         fi
         ;;
@@ -1719,24 +1818,13 @@ cmd_update_dev() {
   # 2. Remote / Fleet update from Anchor
   local strands=()
   if [ "$target" = "--all" ]; then
-    local nodes_dir=""
-    if nodes_dir="$(knot_get_nodes_dir)"; then
-      for manifest in "$nodes_dir/"*.json; do
-        [ -e "$manifest" ] || continue
-        local n_id n_role n_host
-        n_id="$(awk -F'"' '/"id":/ {print $4}' "$manifest")"
-        n_role="$(awk -F'"' '/"role":/ {print $4}' "$manifest")"
-        n_host="$(awk -F'"' '/"hostname":/ {print $4}' "$manifest")"
-        if [ "$n_role" = "anchor" ] || [ "$n_id" = "$anchor_id" ] || [ "$n_host" = "$anchor_host" ] || [ "$n_id" = "$my_host" ]; then
-          continue
-        fi
-        if [ -n "$n_id" ]; then
-          strands+=("$n_id")
-        fi
-      done
-    fi
+    local _sn=""
+    while IFS= read -r _sn; do
+      [ -n "$_sn" ] && strands+=("$_sn")
+    done < <(knot_list_swarm_nodes --strands-only --anchor-id "$anchor_id" --anchor-host "$anchor_host" --local-host "$my_host")
     if [ ${#strands[@]} -eq 0 ]; then
-      strands=("laptop" "rog-ally" "steamdeck")
+      knot_log_warn "No remote strand nodes registered in active swarm manifest; skipping remote dev update."
+      return 0
     fi
   else
     strands=("$target")
@@ -1902,7 +1990,7 @@ cmd_update() {
   fi
 
   if [ "$target" = "local" ]; then
-    local local_ver="${KNOT_VERSION:-1.0.0}"
+    local local_ver="${KNOT_VERSION:-1.0.0-rc6}"
     knot_log_info "Checking for latest Knot Mesh release (current: v${local_ver})..."
 
     local remote_tag=""
@@ -2058,24 +2146,13 @@ cmd_update() {
   # We are on the Anchor
   local strands=()
   if [ "$target" = "--all" ]; then
-    local nodes_dir=""
-    if nodes_dir="$(knot_get_nodes_dir)"; then
-      for manifest in "$nodes_dir/"*.json; do
-        [ -e "$manifest" ] || continue
-        local n_id n_role n_host
-        n_id="$(awk -F'"' '/"id":/ {print $4}' "$manifest")"
-        n_role="$(awk -F'"' '/"role":/ {print $4}' "$manifest")"
-        n_host="$(awk -F'"' '/"hostname":/ {print $4}' "$manifest")"
-        if [ "$n_role" = "anchor" ] || [ "$n_id" = "$anchor_id" ] || [ "$n_host" = "$anchor_host" ]; then
-          continue
-        fi
-        if [ -n "$n_id" ]; then
-          strands+=("$n_id")
-        fi
-      done
-    fi
+    local _sn=""
+    while IFS= read -r _sn; do
+      [ -n "$_sn" ] && strands+=("$_sn")
+    done < <(knot_list_swarm_nodes --strands-only --anchor-id "$anchor_id" --anchor-host "$anchor_host")
     if [ ${#strands[@]} -eq 0 ]; then
-      strands=("laptop" "rog-ally" "steamdeck")
+      knot_log_warn "No remote strand nodes registered in active swarm manifest; skipping rollout."
+      return 0
     fi
   else
     strands=("$target")
@@ -2355,7 +2432,7 @@ case "${1:-}" in
     cmd_update "$@"
     ;;
   -v|--version|version)
-    echo "knot-mesh version ${KNOT_VERSION:-1.0.0}"
+    echo "knot-mesh version ${KNOT_VERSION:-1.0.0-rc6}"
     ;;
   mcp)
     shift

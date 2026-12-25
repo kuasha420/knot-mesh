@@ -87,12 +87,32 @@ setup_symlinks() {
   echo -e "\n${C_CYAN}[•] Creating command symlinks in: ${C_BOLD}${BIN_DIR}${C_RESET}..."
   mkdir -p "$BIN_DIR"
 
-  ln -sf "$INSTALL_DIR/bin/knot" "$BIN_DIR/knot"
-  ln -sf "$INSTALL_DIR/bin/knot-installer" "$BIN_DIR/knot-installer"
+  local bin_names=(
+    "knot"
+    "knot-installer"
+    "knot-agent"
+    "knot-hub"
+    "knot-autounlock"
+    "knot-stripd"
+    "knot-vmon-keepalive"
+    "knot-vmon-patch-krdp"
+  )
+  local linked=()
+  for bin_name in "${bin_names[@]}"; do
+    local src="$INSTALL_DIR/bin/$bin_name"
+    if [ -f "$src" ]; then
+      chmod +x "$src"
+      ln -sf "$src" "$BIN_DIR/$bin_name"
+      linked+=("$bin_name")
+    fi
+  done
 
-  chmod +x "$INSTALL_DIR/bin/knot" "$INSTALL_DIR/bin/knot-installer"
+  if [ ${#linked[@]} -eq 0 ]; then
+    echo -e "${C_RED}[✗] No executables found in ${INSTALL_DIR}/bin${C_RESET}" >&2
+    return 1
+  fi
 
-  echo -e "${C_GREEN}[✓] Symlinked 'knot' and 'knot-installer' -> ${BIN_DIR}${C_RESET}"
+  echo -e "${C_GREEN}[✓] Symlinked (${#linked[@]}): ${linked[*]} -> ${BIN_DIR}${C_RESET}"
 
   # Check PATH
   if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then

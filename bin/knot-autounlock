@@ -1,4 +1,4 @@
-#!/usr/bin/env /usr/bin/python3
+#!/usr/bin/env python3
 """
 Knot KVM Authoritative Auto-Unlock Daemon (knot-autounlock)
 Monitors the local knot-deskflow service for mouse entry events.
@@ -7,7 +7,9 @@ unlocks the active Wayland/KDE display session if currently locked, and wakes
 the display from DPMS sleep.
 """
 
+import json
 import os
+import shutil
 import sys
 import time
 import signal
@@ -39,7 +41,7 @@ def get_display_session(user: str) -> str:
             return sess
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"[knot-autounlock] loginctl show-user error: {e.stderr.strip()}\n")
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         sys.stderr.write(f"[knot-autounlock] Unexpected error checking display property: {e}\n")
 
     # 2. Fallback to scanning seat0 sessions for this user
@@ -58,7 +60,7 @@ def get_display_session(user: str) -> str:
                     return sid
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"[knot-autounlock] loginctl list-sessions error: {e.stderr.strip()}\n")
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         sys.stderr.write(f"[knot-autounlock] Unexpected error listing sessions: {e}\n")
 
     # 3. Environment fallback
@@ -83,7 +85,7 @@ def is_session_locked(session_id: str) -> bool:
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"[knot-autounlock] loginctl show-session error: {e.stderr.strip()}\n")
         return False
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         sys.stderr.write(f"[knot-autounlock] Unexpected error checking session {session_id} lock state: {e}\n")
         return False
 
@@ -97,7 +99,7 @@ def unlock_display_session(session_id: str, user: str) -> bool:
     except subprocess.CalledProcessError as e:
         sys.stderr.write(f"[knot-autounlock] Failed to unlock session {session_id}: exit code {e.returncode}\n")
         success = False
-    except Exception as e:
+    except (OSError, subprocess.SubprocessError) as e:
         sys.stderr.write(f"[knot-autounlock] Unexpected error unlocking session {session_id}: {e}\n")
         success = False
 
@@ -114,12 +116,140 @@ def unlock_display_session(session_id: str, user: str) -> bool:
                 if res.returncode == 0:
                     simulated = True
                     break
-            except Exception as e:
+            except (OSError, subprocess.SubprocessError) as e:
                 sys.stderr.write(f"[knot-autounlock] Notice: ScreenSaver SimulateUserActivity check failed with {qdbus_bin}: {e}\n")
     if not simulated:
         sys.stderr.write("[knot-autounlock] Notice: ScreenSaver SimulateUserActivity not available on this seat\n")
 
     return success
+
+def _detect_active_swarm() -> str:
+    """Resolve the active swarm name from environment, runtime fence, user state, or swarm config dirs."""
+    env_swarm = os.environ.get("KNOT_ACTIVE_SWARM", "").strip()
+    if env_swarm:
+        return env_swarm
+
+    run_dir = os.environ.get("KNOT_RUNTIME_DIR", "/run/knot")
+    candidates = [
+        os.path.join(run_dir, "active_swarm"),
+        os.path.expanduser("~/.local/state/knot/active_swarm"),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    swarm = f.read().strip()
+                if swarm and swarm != "none":
+                    return swarm
+            except OSError as e:
+                sys.stderr.write(f"[knot-autounlock] Warning reading active swarm file {path}: {e}\n")
+
+    for base_dir in (os.path.expanduser("~/.config/knot/swarms"), "/etc/knot/swarms.d"):
+        if os.path.isdir(base_dir):
+            try:
+                for entry in sorted(os.listdir(base_dir)):
+                    swarm_dir = os.path.join(base_dir, entry)
+                    if os.path.isdir(os.path.join(swarm_dir, "nodes")) or os.path.isfile(os.path.join(swarm_dir, "topology.json")):
+                        return entry
+            except OSError as e:
+                sys.stderr.write(f"[knot-autounlock] Warning scanning swarm directory {base_dir}: {e}\n")
+
+    return ""
+
+def _collect_local_identifiers(my_host: str) -> set:
+    """Collect normalized local hostname and explicit node_id identifiers."""
+    idents = set()
+    if my_host:
+        host_l = my_host.strip().lower()
+        idents.add(host_l)
+        idents.add(host_l.split(".")[0])
+
+    env_nid = os.environ.get("KNOT_NODE_ID", "").strip().lower()
+    if env_nid:
+        idents.add(env_nid)
+
+    for nid_path in (os.path.expanduser("~/.config/knot/node_id"), "/etc/knot/node_id"):
+        if os.path.isfile(nid_path):
+            try:
+                with open(nid_path, "r", encoding="utf-8") as f:
+                    nid = f.read().strip().lower()
+                if nid:
+                    idents.add(nid)
+            except OSError as e:
+                sys.stderr.write(f"[knot-autounlock] Warning reading node_id file {nid_path}: {e}\n")
+
+    return idents
+
+def detect_is_anchor(my_host: str) -> bool:
+    """Determine if this node is the Anchor of the active swarm using swarm manifests and topology.json."""
+    active_swarm = _detect_active_swarm()
+    if not active_swarm:
+        return False
+
+    local_idents = _collect_local_identifiers(my_host)
+    swarm_roots = [
+        os.path.expanduser(f"~/.config/knot/swarms/{active_swarm}"),
+        f"/etc/knot/swarms.d/{active_swarm}",
+    ]
+
+    for swarm_root in swarm_roots:
+        nodes_dir = os.path.join(swarm_root, "nodes")
+        if os.path.isdir(nodes_dir):
+            try:
+                entries = sorted(os.listdir(nodes_dir))
+            except OSError as e:
+                sys.stderr.write(f"[knot-autounlock] Warning listing nodes dir {nodes_dir}: {e}\n")
+                entries = []
+            for fname in entries:
+                if not fname.endswith(".json"):
+                    continue
+                fpath = os.path.join(nodes_dir, fname)
+                try:
+                    with open(fpath, "r", encoding="utf-8") as f:
+                        node = json.load(f)
+                except (OSError, ValueError) as e:
+                    sys.stderr.write(f"[knot-autounlock] Warning reading node manifest {fpath}: {e}\n")
+                    continue
+                if not isinstance(node, dict) or str(node.get("role", "")).strip().lower() != "anchor":
+                    continue
+                node_idents = set()
+                for key in ("id", "hostname"):
+                    val = str(node.get(key) or "").strip().lower()
+                    if val:
+                        node_idents.add(val)
+                        node_idents.add(val.split(".")[0])
+                aliases = node.get("aliases")
+                if isinstance(aliases, list):
+                    for alias in aliases:
+                        alias_s = str(alias or "").strip().lower()
+                        if alias_s:
+                            node_idents.add(alias_s)
+                if local_idents & node_idents:
+                    return True
+
+        topo_path = os.path.join(swarm_root, "topology.json")
+        if os.path.isfile(topo_path):
+            try:
+                with open(topo_path, "r", encoding="utf-8") as f:
+                    topo = json.load(f)
+                if isinstance(topo, dict):
+                    anchor_id = str(topo.get("anchor") or "").strip().lower()
+                    if anchor_id and anchor_id in local_idents:
+                        return True
+            except (OSError, ValueError) as e:
+                sys.stderr.write(f"[knot-autounlock] Warning reading topology {topo_path}: {e}\n")
+
+    return False
+
+def _resolve_knot_bin() -> str:
+    """Resolve the knot CLI executable path."""
+    sibling = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knot")
+    if os.path.isfile(sibling) and os.access(sibling, os.X_OK):
+        return sibling
+    found = shutil.which("knot")
+    if found:
+        return found
+    return "/usr/local/bin/knot" if os.path.exists("/usr/local/bin/knot") else "knot"
 
 def run_monitor():
     user = getpass.getuser()
@@ -129,14 +259,14 @@ def run_monitor():
 
     last_unlock_attempt = 0.0
     last_reconcile_attempt = 0.0
-    is_anchor = ("desktop" in my_host) or ("z490" in my_host)
+    is_anchor = detect_is_anchor(my_host)
 
     if is_anchor:
         try:
-            knot_bin = "/usr/local/bin/knot" if os.path.exists("/usr/local/bin/knot") else "knot"
+            knot_bin = _resolve_knot_bin()
             subprocess.Popen([knot_bin, "autologin", "reconcile"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             last_reconcile_attempt = time.time()
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             sys.stderr.write(f"[knot-autounlock] Failed to spawn autologin reconcile: {e}\n")
 
     while not stop_requested:
@@ -151,7 +281,7 @@ def run_monitor():
                 text=True,
                 bufsize=1
             )
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             sys.stderr.write(f"[knot-autounlock] Failed to spawn journalctl: {e}. Retrying in 3s...\n")
             time.sleep(3)
             continue
@@ -191,30 +321,31 @@ def run_monitor():
                                             text=True
                                         )
                                         break
-                                    except Exception as e:
+                                    except (OSError, subprocess.SubprocessError) as e:
                                         sys.stderr.write(f"[knot-autounlock] Notice: ScreenSaver SimulateUserActivity failed with {qdbus_bin}: {e}\n")
 
                             if is_anchor and (now - last_reconcile_attempt > 30.0):
                                 last_reconcile_attempt = now
                                 try:
-                                    knot_bin = "/usr/local/bin/knot" if os.path.exists("/usr/local/bin/knot") else "knot"
+                                    knot_bin = _resolve_knot_bin()
                                     subprocess.Popen([knot_bin, "autologin", "reconcile"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                                except Exception as e:
+                                except (OSError, subprocess.SubprocessError) as e:
                                     sys.stderr.write(f"[knot-autounlock] Failed to spawn autologin reconcile: {e}\n")
                     else:
                         sys.stderr.write(f"[knot-autounlock] Warning: Could not locate active graphical session for user '{user}'\n")
 
-        except Exception as e:
+        except (OSError, ValueError) as e:
             sys.stderr.write(f"[knot-autounlock] Journal reader encountered error: {e}\n")
         finally:
             if proc:
                 try:
                     proc.terminate()
                     proc.wait(timeout=2)
-                except Exception as e:
+                except (OSError, subprocess.SubprocessError) as e:
+                    sys.stderr.write(f"[knot-autounlock] Notice: journalctl graceful stop failed ({e}); killing process\n")
                     try:
                         proc.kill()
-                    except Exception as ke:
+                    except OSError as ke:
                         sys.stderr.write(f"[knot-autounlock] Notice: Failed to kill journalctl process: {ke}\n")
 
         if not stop_requested:

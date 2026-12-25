@@ -1,4 +1,4 @@
-#!/usr/bin/env /usr/bin/python3
+#!/usr/bin/env python3
 """
 Knot Dynamic Crossover Strip Daemon (knot-stripd)
 Dynamic Wayland crossover indicator strips for Anchor display in KDE Plasma 6.
@@ -237,7 +237,7 @@ class KnotStripDaemon(QObject):
                         s = f.read().strip()
                         if s:
                             return s
-                except Exception as e:
+                except OSError as e:
                     sys.stderr.write(f"[knot-stripd] Warning reading {path}: {e}\n")
 
         swarms_dir = os.path.expanduser("~/.config/knot/swarms")
@@ -256,7 +256,7 @@ class KnotStripDaemon(QObject):
         try:
             with open(top_path, "r") as f:
                 top_data = json.load(f)
-        except Exception as e:
+        except (OSError, ValueError) as e:
             sys.stderr.write(f"[knot-stripd] Error reading topology {top_path}: {e}\n")
             return
 
@@ -270,7 +270,7 @@ class KnotStripDaemon(QObject):
                     try:
                         with open(os.path.join(nodes_dir, fname), "r") as nf:
                             all_nodes[nid] = json.load(nf)
-                    except Exception as e:
+                    except (OSError, ValueError) as e:
                         sys.stderr.write(f"[knot-stripd] Error loading node {fname}: {e}\n")
 
 
@@ -295,10 +295,10 @@ class KnotStripDaemon(QObject):
             try:
                 dynamic_palette = resolve_swarm_palette(
                     swarm_id=self.swarm_name,
-                    topology_path=top_file,
+                    topology_path=top_path,
                     nodes_dir=nodes_dir
                 )
-            except Exception as e:
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError) as e:
                 sys.stderr.write(f"[knot-stripd] Warning: failed to resolve dynamic palette: {e}\n")
 
         for edge_dir, edge_spec in anchor_layout.items():
@@ -338,7 +338,7 @@ class KnotStripDaemon(QObject):
                                     cached_ip = lf.read().strip()
                                     if cached_ip:
                                         ips.add(cached_ip)
-                            except Exception as e:
+                            except OSError as e:
                                 sys.stderr.write(f"[knot-stripd] Error reading lease {lfile}: {e}\n")
 
                 # Determine color dynamically with topological collision avoidance
@@ -382,7 +382,7 @@ class KnotStripDaemon(QObject):
             if os.path.exists(lock_file):
                 with open(lock_file, "r") as f:
                     is_locked = (f.read().strip() == "locked")
-        except Exception as e:
+        except OSError as e:
             sys.stderr.write(f"[knot-stripd] Warning reading lock file: {e}\n")
 
         for ctrl in self.controllers:
@@ -405,7 +405,7 @@ class KnotStripDaemon(QObject):
                                     cached_ip = lf.read().strip()
                                     if cached_ip:
                                         ctrl.ips.add(cached_ip)
-                            except Exception as e:
+                            except OSError as e:
                                 sys.stderr.write(f"[knot-stripd] Notice: Failed to read cached lease {lfile}: {e}\n")
 
             res = subprocess.run(
@@ -420,7 +420,7 @@ class KnotStripDaemon(QObject):
                         connected = True
                         break
                 ctrl.set_connected(connected)
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError) as e:
             sys.stderr.write(f"[knot-stripd] ss check error: {e}\n")
 
     def start_engine(self):
@@ -462,9 +462,9 @@ class KnotStripDaemon(QObject):
                             devices.append(dev)
                         else:
                             dev.close()
-                    except Exception as e:
+                    except (OSError, ValueError) as e:
                         sys.stderr.write(f"[knot-stripd] Notice: Error inspecting device capabilities: {e}\n")
-            except Exception as e:
+            except OSError as e:
                 sys.stderr.write(f"[knot-stripd] Failed to list input devices: {e}\n")
 
             if not devices:
@@ -488,12 +488,12 @@ class KnotStripDaemon(QObject):
                                             sys.stderr.write(f"[knot-stripd] ScrollLock ignored; cursor on remote screen '{self.active_screen}'\n")
                         except OSError:
                             raise
-            except Exception as e:
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
                 sys.stderr.write(f"[knot-stripd] Notice: Exception during device select/read loop: {e}\n")
                 for d in devices:
                     try:
                         d.close()
-                    except Exception as de:
+                    except OSError as de:
                         sys.stderr.write(f"[knot-stripd] Notice: Error closing device: {de}\n")
                 time.sleep(1)
 
@@ -534,7 +534,7 @@ class KnotStripDaemon(QObject):
                             ctrl.trigger_crossover()
                 elif 'started server' in line or 'resetting server' in line:
                     self.active_screen = self.local_hostname
-        except Exception as e:
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
             sys.stderr.write(f"[knot-stripd] Journal reader error: {e}\n")
 
 def generate_qml_for_edge(edge: str, span: List[int]) -> str:
@@ -629,7 +629,7 @@ def main():
                 windows.append((win, ctx))
             else:
                 sys.stderr.write(f"[knot-stripd] Failed to create window for edge {ctrl.edge}\n")
-        except Exception as e:
+        except (ValueError, RuntimeError, TypeError) as e:
             sys.stderr.write(f"[knot-stripd] Error initializing edge {ctrl.edge}: {e}\n")
 
     daemon.start_engine()

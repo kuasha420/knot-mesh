@@ -52,23 +52,37 @@ package() {
     local destdir="${pkgdir}/usr/lib/knot-mesh"
     mkdir -p "${destdir}" "${pkgdir}/usr/bin"
 
-    # Copy mesh core, bin, templates, and runtime skills
+    # Copy mesh core, bin, templates, runtime skills, and VERSION
     cp -r core bin templates runtime "${destdir}/"
     ln -sfn "runtime/skills" "${destdir}/skills"
-
-    # Copy systemd units if present
-    if [ -d "systemd" ]; then
-        cp -r systemd "${destdir}/"
+    if [ -f "VERSION" ]; then
+        install -Dm644 VERSION "${destdir}/VERSION"
     fi
 
-    # Symlink executables to /usr/bin
-    ln -sf "/usr/lib/knot-mesh/bin/knot" "${pkgdir}/usr/bin/knot"
-    ln -sf "/usr/lib/knot-mesh/bin/knot-installer" "${pkgdir}/usr/bin/knot-installer"
-    ln -sf "/usr/lib/knot-mesh/bin/knot-agent" "${pkgdir}/usr/bin/knot-agent"
-    ln -sf "/usr/lib/knot-mesh/bin/knot-hub" "${pkgdir}/usr/bin/knot-hub"
-    ln -sf "/usr/lib/knot-mesh/bin/knot-autounlock" "${pkgdir}/usr/bin/knot-autounlock"
-    ln -sf "/usr/lib/knot-mesh/bin/knot-stripd" "${pkgdir}/usr/bin/knot-stripd"
-    ln -sf "/usr/lib/knot-mesh/bin/knot-vmon-keepalive" "${pkgdir}/usr/bin/knot-vmon-keepalive"
+    # Copy systemd units and install system-wide user units targeting /usr/bin
+    if [ -d "systemd" ]; then
+        cp -r systemd "${destdir}/"
+        mkdir -p "${pkgdir}/usr/lib/systemd/user"
+        for unit in systemd/*.service systemd/*.timer; do
+            [ -f "$unit" ] || continue
+            local unit_name
+            unit_name="$(basename "$unit")"
+            case "$unit_name" in
+                knot-deskflow.service|knot-guard.service)
+                    install -Dm644 "$unit" "${pkgdir}/usr/lib/systemd/user/${unit_name}"
+                    ;;
+                *)
+                    sed 's|%h/.local/bin/|/usr/bin/|g' "$unit" > "${pkgdir}/usr/lib/systemd/user/${unit_name}"
+                    chmod 644 "${pkgdir}/usr/lib/systemd/user/${unit_name}"
+                    ;;
+            esac
+        done
+    fi
+
+    # Symlink all 8 executables to /usr/bin
+    for bin_name in knot knot-installer knot-agent knot-hub knot-autounlock knot-stripd knot-vmon-keepalive knot-vmon-patch-krdp; do
+        ln -sf "/usr/lib/knot-mesh/bin/${bin_name}" "${pkgdir}/usr/bin/${bin_name}"
+    done
 
     # Install license if present
     if [ -f "LICENSE" ]; then

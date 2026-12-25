@@ -9,6 +9,11 @@ if [ -f "$KNOT_ROOT/core/lib.sh" ]; then
   # shellcheck source=../core/lib.sh
   source "$KNOT_ROOT/core/lib.sh"
 fi
+if [ -r "$KNOT_ROOT/VERSION" ]; then
+  KNOT_VERSION="$(tr -d '[:space:]' < "$KNOT_ROOT/VERSION")"
+fi
+KNOT_VERSION="${KNOT_VERSION:-1.0.0-rc6}"
+export KNOT_VERSION
 
 # Color constants
 C_RESET=$'\033[0m'
@@ -422,7 +427,7 @@ INVITE_HELP
 
   local invite_payload
   invite_payload="$(python3 -c '
-import urllib.request, ssl, json, sys
+import urllib.request, urllib.error, ssl, json, sys
 
 ctx = ssl.create_default_context()
 ctx.check_hostname = False
@@ -436,7 +441,7 @@ req = urllib.request.Request(
 try:
     with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
         print(resp.read().decode("utf-8"))
-except Exception as e:
+except (urllib.error.URLError, OSError, ValueError) as e:
     sys.stderr.write(f"Failed contacting Knot Hub: {e}\n")
     sys.exit(1)
 ')"
@@ -479,7 +484,7 @@ except Exception as e:
   # Rendezvous wait call
   local rendezvous_res
   if ! rendezvous_res="$(python3 -c '
-import urllib.request, ssl, json, sys
+import urllib.request, urllib.error, ssl, json, sys
 
 ctx = ssl.create_default_context()
 ctx.check_hostname = False
@@ -493,7 +498,7 @@ req = urllib.request.Request(
 try:
     with urllib.request.urlopen(req, context=ctx, timeout='"$((ttl + 5))"') as resp:
         print(resp.read().decode("utf-8"))
-except Exception as e:
+except (urllib.error.URLError, OSError, ValueError) as e:
     sys.stderr.write(f"Rendezvous error: {e}\n")
     sys.exit(1)
 ')"; then
@@ -538,7 +543,7 @@ except Exception as e:
   echo -e "${C_CYAN}[•] Approving enrollment with placement: ${C_BOLD}${placement}${C_RESET}..."
 
   python3 -c '
-import urllib.request, ssl, json, sys
+import urllib.request, urllib.error, ssl, json, sys
 
 ctx = ssl.create_default_context()
 ctx.check_hostname = False
@@ -553,7 +558,7 @@ try:
     with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
         res = json.load(resp)
         print(f"Approval successful: {res}")
-except Exception as e:
+except (urllib.error.URLError, OSError, ValueError) as e:
     sys.stderr.write(f"Approval failed: {e}\n")
     sys.exit(1)
 '
@@ -863,11 +868,12 @@ JOIN_HELP
 }
 
 cmd_doctor() {
-  echo -e "\n${C_CYAN}[•] Running Knot Mesh diagnostics...${C_RESET}\n"
-  if [ -f "$KNOT_ROOT/core/modules/doctor.sh" ]; then
-    bash "$KNOT_ROOT/core/modules/doctor.sh" "$@"
+  if [ -x "$KNOT_ROOT/bin/knot" ]; then
+    exec "$KNOT_ROOT/bin/knot" doctor "$@"
+  elif command -v knot >/dev/null; then
+    exec knot doctor "$@"
   else
-    echo -e "${C_YELLOW}[!] Doctor module not found at core/modules/doctor.sh${C_RESET}"
+    echo -e "${C_RED}Error:${C_RESET} knot command not found" >&2
     exit 1
   fi
 }

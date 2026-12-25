@@ -815,6 +815,47 @@ auth_get_all_nodes() {
   echo "${seen_nodes[@]}"
 }
 
+# Resolve numeric UID for a target node via manifest uid field, dynamic id -u, or safe fallback
+auth_resolve_remote_uid() {
+  local target="$1"
+  local uid=""
+
+  local mpath=""
+  if mpath="$(knot_get_manifest_path "$target" 2>&1)" && [ -r "$mpath" ]; then
+    local m_uid=""
+    if command -v jq >/dev/null; then
+      if m_uid="$(jq -r '.uid // empty' "$mpath" 2>&1)" && [[ "$m_uid" =~ ^[0-9]+$ ]]; then
+        echo "$m_uid"
+        return 0
+      fi
+    else
+      m_uid="$(awk -F'[:, ]+' '/"uid"[[:space:]]*:/ {gsub(/"/, "", $3); print $3; exit}' "$mpath")"
+      if [[ "$m_uid" =~ ^[0-9]+$ ]]; then
+        echo "$m_uid"
+        return 0
+      fi
+    fi
+  fi
+
+  if auth_is_local_node "$target"; then
+    uid="$(id -u)"
+  else
+    local remote_uid=""
+    if remote_uid="$(ssh -o BatchMode=yes -o ConnectTimeout=4 "$target" "id -u" 2>&1)"; then
+      remote_uid="$(echo "$remote_uid" | tr -d '[:space:]')"
+      if [[ "$remote_uid" =~ ^[0-9]+$ ]]; then
+        uid="$remote_uid"
+      fi
+    fi
+  fi
+
+  if [[ "$uid" =~ ^[0-9]+$ ]]; then
+    echo "$uid"
+  else
+    echo "1000"
+  fi
+}
+
 # Forward an auth operation to a specific node
 auth_exec_node() {
   local target="$1"
@@ -845,8 +886,8 @@ auth_exec_node() {
   if [ "$action" = "login" ]; then
     if [ "$gui_mode" -eq 1 ]; then
       knot_log_info "Opening interactive Konsole on '$target' display for Antigravity login..."
-      local uid="1000"
-      if [ "$target" = "steamdeck" ]; then uid="1001"; fi
+      local uid
+      uid="$(auth_resolve_remote_uid "$target")"
       local log_file="/tmp/knot_konsole_auth.log"
       local gui_cmd="bash -c \"export PATH=\\\"\$HOME/.local/bin:/usr/local/bin:\\\$PATH\\\"; knot auth login ${clean_args[*]}; echo; echo '[✓] Press Enter to close window...'; read\""
       ssh "$target" "WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XDG_RUNTIME_DIR=/run/user/$uid nohup konsole --title 'KNOT AUTH: $target' -e $gui_cmd > '$log_file' 2>&1 &"
@@ -1083,10 +1124,8 @@ auth_login_remote() {
 
   if [ $gui_mode -eq 1 ]; then
     knot_log_info "Opening terminal on '$target' display for Antigravity login..."
-    local uid="1000"
-    if [ "$target" = "steamdeck" ]; then
-      uid="1001"
-    fi
+    local uid
+    uid="$(auth_resolve_remote_uid "$target")"
     local log_file="/tmp/knot_konsole_agy.log"
     ssh "$target" "WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/$uid nohup konsole -e agy > '$log_file' 2>&1 &"
     knot_log_ok "Konsole opened on $target screen (logging to $log_file). Follow the on-screen prompt to log in."
