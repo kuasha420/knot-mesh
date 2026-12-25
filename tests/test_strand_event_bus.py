@@ -70,7 +70,7 @@ class TestStrandEventBusIntegration(unittest.TestCase):
         cls.port = cls.httpd.server_address[1]
         cls.base_url = f"http://127.0.0.1:{cls.port}"
 
-        cls.httpd_thread = threading.Thread(target=cls.httpd.serve_forever, daemon=True)
+        cls.httpd_thread = threading.Thread(target=cls.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         cls.httpd_thread.start()
 
         # Start UNIX socket server

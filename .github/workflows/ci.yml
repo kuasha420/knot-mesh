@@ -8,7 +8,7 @@ on:
 
 jobs:
   test:
-    name: PSL Integrity & Test Suites
+    name: PSL Integrity & Full Hermetic Test Suites
     runs-on: ubuntu-latest
 
     steps:
@@ -23,21 +23,12 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y openssh-client iproute2
+          sudo apt-get install -y openssh-client iproute2 jq sqlite3 openssl netcat-openbsd
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install pytest typeguard anyio platformdirs
 
-      - name: Run PSL Universal Integrity Audit
-        run: bash tests/test_psl_integrity.sh
-
-      - name: Run CLI Help Coverage Suite
-        run: bash tests/test_cli_help.sh
-
-      - name: Run Pytest Suite
-        run: pytest -v
-
-      - name: Run Bootstrap Installer & PKGBUILD Validation
-        run: bash tests/test_bootstrap_installer.sh
+      - name: Run Full Hermetic Test & PSL Integrity Runner
+        run: bash tests/run_all.sh --no-kafe

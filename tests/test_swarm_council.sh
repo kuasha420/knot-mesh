@@ -7,14 +7,46 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KNOT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 COUNCIL_SCRIPTS="$KNOT_ROOT/runtime/skills/swarm-council/scripts"
 
-# Hermetic isolation: avoid live SSH connections and external LLM API calls
+# Hermetic isolation: isolated HOME, runtime dir, mock SSH/agy/network stubs
 export KNOT_AUDIT_NODES="desktop,laptop,rog-ally,steamdeck"
-MOCK_HERMETIC_BIN="$(mktemp -d)"
+TEST_SANDBOX="$(mktemp -d)"
+export HOME="$TEST_SANDBOX/home"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_CACHE_HOME="$HOME/.cache"
+export XDG_STATE_HOME="$HOME/.local/state"
+export KNOT_RUNTIME_DIR="$TEST_SANDBOX/run"
+unset KNOT_NODE_ID KNOT_ACTIVE_SWARM KNOT_RUN_ID KNOT_COUNCIL_RUN_ID KNOT_INSECURE_TLS KNOT_SKIP_TLS_VERIFY
+export KNOT_HUB_URL="http://127.0.0.1:1"
+
+# Pin a throwaway test CA cert so mesh_db.py never mutates any live host Hub on 127.0.0.1:4242
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=knot-test-isolated-ca" \
+  -keyout "$TEST_SANDBOX/isolated_ca.key" -out "$TEST_SANDBOX/isolated_ca.crt" >"$TEST_SANDBOX/openssl.log" 2>&1
+export KNOT_HUB_CERT="$TEST_SANDBOX/isolated_ca.crt"
+
+MOCK_HERMETIC_BIN="$TEST_SANDBOX/mock_bin"
+mkdir -p "$HOME/.config/knot/swarms/testswarm/nodes" \
+         "$HOME/.config/knot/missions" \
+         "$HOME/.local/state/knot" \
+         "$HOME/.cache/knot" \
+         "$HOME/.gemini/config/skills" \
+         "$KNOT_RUNTIME_DIR" \
+         "$MOCK_HERMETIC_BIN"
+
+ln -s "$KNOT_ROOT/runtime/skills/swarm-council" "$HOME/.gemini/config/skills/swarm-council"
+cat << HOOKS_EOF > "$HOME/.gemini/config/hooks.json"
+{
+  "swarm-council-coordinator": {
+    "PreInvocation": [
+      {
+        "command": "python3 '$KNOT_ROOT/runtime/skills/swarm-council/scripts/council_hook.py'"
+      }
+    ]
+  }
+}
+HOOKS_EOF
 
 cleanup_hermetic() {
-  rm -rf "$MOCK_HERMETIC_BIN"
-  rm -f "/tmp/test_council_$$.db"*
-  rm -rf "$HOME/.config/knot/missions/unit_test_tourn_$$"
+  rm -rf "$TEST_SANDBOX"
 }
 trap cleanup_hermetic EXIT
 
@@ -99,6 +131,27 @@ exit 0
 MOCK_AGY_EOF
 chmod +x "$MOCK_HERMETIC_BIN/agy"
 
+cat << 'MOCK_CURL_EOF' > "$MOCK_HERMETIC_BIN/curl"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 7
+MOCK_CURL_EOF
+chmod +x "$MOCK_HERMETIC_BIN/curl"
+
+cat << 'MOCK_AVAHI_EOF' > "$MOCK_HERMETIC_BIN/avahi-resolve"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 1
+MOCK_AVAHI_EOF
+chmod +x "$MOCK_HERMETIC_BIN/avahi-resolve"
+
+cat << 'MOCK_NMAP_EOF' > "$MOCK_HERMETIC_BIN/nmap"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+MOCK_NMAP_EOF
+chmod +x "$MOCK_HERMETIC_BIN/nmap"
+
 export PATH="$MOCK_HERMETIC_BIN:$PATH"
 
 echo "=== Running Swarm Council Test Suite ==="
@@ -128,10 +181,11 @@ echo "PASSED"
 
 # 3. Dynamic Project Discovery
 echo -n "3. Testing Stage 1 dynamic project discovery... "
+expected_proj="$(basename "$KNOT_ROOT")"
 sync_out="$(cd "$KNOT_ROOT" && bash "$COUNCIL_SCRIPTS/project_sync.sh")"
 proj_name="$(echo "$sync_out" | jq -r '.project_name')"
-if [ "$proj_name" != "knot-mesh" ]; then
-  echo "FAILED (Expected project_name knot-mesh, got $proj_name)"
+if [ "$proj_name" != "$expected_proj" ]; then
+  echo "FAILED (Expected project_name $expected_proj, got $proj_name)"
   exit 1
 fi
 folder_count="$(echo "$sync_out" | jq -r '.folders | length')"
@@ -219,7 +273,7 @@ echo "PASSED"
 
 # 8. Isolated Mesh DB CRUD & Delta Polling
 echo -n "8. Testing Mesh DB engine (create, reply, delta, get_thread)... "
-test_db="/tmp/test_council_$$.db"
+test_db="$TEST_SANDBOX/test_council.db"
 
 create_res="$(python3 "$COUNCIL_SCRIPTS/mesh_db.py" --db-path "$test_db" create --title "Unit Test Mission" --body "Mission Body" --run-id "test_mesh_$$")"
 t_id="$(echo "$create_res" | jq -r '.id')"
@@ -323,12 +377,6 @@ if [ -n "$run_id_found" ]; then
     exit 1
   fi
   rm -rf "$HOME/.config/knot/missions/$run_id_found"
-  if [ -f "$HOME/.config/knot/hub.db" ]; then
-    has_table="$(sqlite3 "$HOME/.config/knot/hub.db" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='council_messages';")"
-    if [ "$has_table" -gt 0 ]; then
-      sqlite3 "$HOME/.config/knot/hub.db" "DELETE FROM council_messages WHERE run_id='$run_id_found';"
-    fi
-  fi
 fi
 echo "PASSED"
 
@@ -406,34 +454,50 @@ echo "PASSED"
 
 # 15. Multi-Project Portability & Dynamic Codebase Chunking
 echo -n "15. Testing dynamic chunking and repo auto-detection on external project... "
-purr_dir="${PURR_DIR:-$HOME/Dev/purr}"
-if [ -d "$purr_dir" ]; then
-  # Test auto-detection in audit_tools.sh
-  purr_audit="$(cd "$purr_dir" && bash "$COUNCIL_SCRIPTS/audit_tools.sh")"
-  purr_repo="$(echo "$purr_audit" | jq -r '.target_repo')"
-  if [ "$purr_repo" != "kuasha420/purr" ]; then
-    echo "FAILED (Expected target_repo kuasha420/purr, got: $purr_repo)"
-    exit 1
-  fi
+ext_project_dir="$TEST_SANDBOX/sample-ext-app"
+mkdir -p "$ext_project_dir/src" "$ext_project_dir/lib" "$ext_project_dir/tests" "$ext_project_dir/docs"
+(
+  cd "$ext_project_dir"
+  git init -q
+  git config user.name "Test Dev"
+  git config user.email "test@knot.mesh"
+  git remote add origin "https://github.com/example-org/sample-ext-app.git"
+  echo "print('hello')" > src/app.py
+  echo "print('util')" > lib/util.py
+  echo "assert True" > tests/test_app.py
+  echo "# Sample App" > docs/README.md
+  git add .
+  git commit -q -m "chore: seed external fixture repo"
+)
 
-  # Test dynamic chunking in scaffolder.py
-  purr_scaffold="$(python3 "$COUNCIL_SCRIPTS/scaffolder.py" --project-dir "$purr_dir" --dry-run)"
-  purr_cov="$(echo "$purr_scaffold" | jq -r '.actual_coverage')"
-  if ! python3 -c "import sys; cov = float('$purr_cov'); sys.exit(0 if 1.4 <= cov <= 1.6 else 1)"; then
-    echo "FAILED (Actual coverage on purr $purr_cov out of range 1.4-1.6)"
-    exit 1
-  fi
-  # Verify no knot-mesh files leaked into purr chunks
-  if echo "$purr_scaffold" | grep -q "Core Runtime & Network Resolution"; then
-    echo "FAILED (knot-mesh chunk leaked into external project scaffolding)"
-    exit 1
-  fi
+# Test auto-detection in audit_tools.sh
+ext_audit="$(cd "$ext_project_dir" && bash "$COUNCIL_SCRIPTS/audit_tools.sh")"
+ext_repo="$(echo "$ext_audit" | jq -r '.target_repo')"
+if [ "$ext_repo" != "example-org/sample-ext-app" ]; then
+  echo "FAILED (Expected target_repo example-org/sample-ext-app, got: $ext_repo)"
+  exit 1
+fi
+
+# Test dynamic chunking in scaffolder.py
+ext_scaffold="$(python3 "$COUNCIL_SCRIPTS/scaffolder.py" --project-dir "$ext_project_dir" --dry-run)"
+ext_cov="$(echo "$ext_scaffold" | jq -r '.actual_coverage')"
+if ! python3 -c "import sys; cov = float('$ext_cov'); sys.exit(0 if 1.4 <= cov <= 1.6 else 1)"; then
+  echo "FAILED (Actual coverage on external repo $ext_cov out of range 1.4-1.6)"
+  exit 1
+fi
+# Verify no knot-mesh files leaked into external project chunks
+if echo "$ext_scaffold" | grep -q "Core Runtime & Network Resolution"; then
+  echo "FAILED (knot-mesh chunk leaked into external project scaffolding)"
+  exit 1
 fi
 echo "PASSED"
 
 
 # 16. Mesh DB CLI Ergonomics (knot council db inspect, tail)
 echo -n "16. Testing knot council db (inspect, tail)... "
+if [ -f "$test_db" ]; then
+  cp "$test_db" "$HOME/.config/knot/council.db"
+fi
 inspect_out="$("$KNOT_ROOT/bin/knot" council db inspect "test_mesh_$$")"
 if ! echo "$inspect_out" | jq -e '.comments.totalCount >= 2' >/dev/null; then
   echo "FAILED (Inspect output missing expected comments count: $inspect_out)"
@@ -464,7 +528,7 @@ echo -n "18. Testing knot council heal in mock Kitty environment... "
 heal_test_run="test_heal_$$"
 heal_missions_dir="$HOME/.config/knot/missions/$heal_test_run"
 mkdir -p "$heal_missions_dir"
-mock_sock="/tmp/test_kitty_sock_$$.sock"
+mock_sock="$TEST_SANDBOX/test_kitty_sock.sock"
 python3 -c "import socket; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind('$mock_sock')"
 
 cat <<EOF > "$heal_missions_dir/meta.json"
@@ -490,9 +554,9 @@ title 🔴 rog-ally (Worker)
 launch $heal_missions_dir/confluence_rog-ally.sh
 EOF
 
-mock_bin_dir="/tmp/mock_bin_$$"
+mock_bin_dir="$TEST_SANDBOX/mock_kitty_bin"
 mkdir -p "$mock_bin_dir"
-mock_log="/tmp/mock_kitty_heal_$$.log"
+mock_log="$TEST_SANDBOX/mock_kitty_heal.log"
 rm -f "$mock_log"
 
 cat <<'EOF' > "$mock_bin_dir/kitty"
@@ -540,11 +604,12 @@ echo "PASSED"
 
 # 19. Testing dot project resolution and clean launch.sh staging across modes
 echo -n "19. Testing dot project resolution and clean launch.sh staging... "
+expected_dot_proj="$(basename "$KNOT_ROOT")"
 sync_dot_out="$(cd "$KNOT_ROOT" && bash "$COUNCIL_SCRIPTS/project_sync.sh" --project .)"
 dot_proj_name="$(echo "$sync_dot_out" | jq -r '.project_name')"
 dot_first_folder="$(echo "$sync_dot_out" | jq -r '.folders[0]')"
-if [ "$dot_proj_name" != "knot-mesh" ]; then
-  echo "FAILED (Expected project_name knot-mesh for --project ., got $dot_proj_name)"
+if [ "$dot_proj_name" != "$expected_dot_proj" ]; then
+  echo "FAILED (Expected project_name $expected_dot_proj for --project ., got $dot_proj_name)"
   exit 1
 fi
 if [ "$dot_first_folder" != "$KNOT_ROOT" ]; then
@@ -584,7 +649,7 @@ echo -n "20. Testing council_steer delimiter sanitization and buffer submission.
 steer_test_run="test_steer_$$"
 steer_missions_dir="$HOME/.config/knot/missions/$steer_test_run"
 mkdir -p "$steer_missions_dir"
-mock_steer_sock="/tmp/kitty_steer_$$.sock"
+mock_steer_sock="$TEST_SANDBOX/kitty_steer.sock"
 python3 -c "import socket; s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind('$mock_steer_sock')"
 
 cat <<EOF > "$steer_missions_dir/meta.json"

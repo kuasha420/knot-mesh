@@ -43,9 +43,61 @@ echo "=== [Test 4] Synthetic Swarm Multi-Node Ledger Generation ==="
 TEST_TMP="$(mktemp -d)"
 trap 'rm -rf "$TEST_TMP"' EXIT
 
-export HOME="$TEST_TMP"
+export HOME="$TEST_TMP/home"
+export KNOT_RUNTIME_DIR="$TEST_TMP/run"
 export KNOT_NODE_ID="desktop"
-mkdir -p "$HOME/.config/knot/swarms/test_ledger/nodes"
+export KNOT_HUB_URL="http://127.0.0.1:1"
+MOCK_NET_BIN="$TEST_TMP/mock_net_bin"
+mkdir -p "$HOME/.config/knot/swarms/test_ledger/nodes" "$HOME/.local/state/knot" "$HOME/.cache/knot/leases" "$KNOT_RUNTIME_DIR" "$MOCK_NET_BIN"
+
+# Deterministic network stubs: 127.0.0.1 alive, RFC 5737 dead IPs (192.0.2.*) fast-fail
+cat << 'MOCK_NC_EOF' > "$MOCK_NET_BIN/nc"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  if [ "$arg" = "127.0.0.1" ]; then
+    exit 0
+  fi
+done
+exit 1
+MOCK_NC_EOF
+chmod +x "$MOCK_NET_BIN/nc"
+
+cat << 'MOCK_PING_EOF' > "$MOCK_NET_BIN/ping"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  if [ "$arg" = "127.0.0.1" ]; then
+    echo "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.150 ms"
+    exit 0
+  fi
+done
+exit 1
+MOCK_PING_EOF
+chmod +x "$MOCK_NET_BIN/ping"
+
+cat << 'MOCK_AVAHI_EOF' > "$MOCK_NET_BIN/avahi-resolve"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 1
+MOCK_AVAHI_EOF
+chmod +x "$MOCK_NET_BIN/avahi-resolve"
+
+cat << 'MOCK_NMAP_EOF' > "$MOCK_NET_BIN/nmap"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+MOCK_NMAP_EOF
+chmod +x "$MOCK_NET_BIN/nmap"
+
+cat << 'MOCK_CURL_EOF' > "$MOCK_NET_BIN/curl"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 7
+MOCK_CURL_EOF
+chmod +x "$MOCK_NET_BIN/curl"
+
+export PATH="$MOCK_NET_BIN:$PATH"
 
 # 1. Local/Anchor online node
 cat << 'EOF' > "$HOME/.config/knot/swarms/test_ledger/nodes/desktop.json"

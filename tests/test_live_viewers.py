@@ -54,16 +54,17 @@ from core.hub.limit_visualizer import (
 
 def test_board_viewer_empty_db(tmp_path):
     nonexistent = str(tmp_path / "empty.db")
-    model = CouncilBoardModel(db_path=nonexistent, hub_url="http://invalid.hub.local:9999")
-    threads = model.fetch_threads()
-    assert threads == []
-    msgs = model.fetch_messages("none")
-    assert msgs == []
+    with patch("board_viewer.try_hub_request", return_value=None):
+        model = CouncilBoardModel(db_path=nonexistent, hub_url="http://127.0.0.1:1")
+        threads = model.fetch_threads()
+        assert threads == []
+        msgs = model.fetch_messages("none")
+        assert msgs == []
 
-    renderer = BoardViewerRenderer(model)
-    snapshot = renderer.render_snapshot(width=80, height=24)
-    assert "KNOT SWARM COUNCIL MESSAGE BOARD" in snapshot
-    assert "No active council mission threads found" in snapshot
+        renderer = BoardViewerRenderer(model)
+        snapshot = renderer.render_snapshot(width=80, height=24)
+        assert "KNOT SWARM COUNCIL MESSAGE BOARD" in snapshot
+        assert "No active council mission threads found" in snapshot
 
 
 def test_board_viewer_sqlite_error(tmp_path):
@@ -72,9 +73,10 @@ def test_board_viewer_sqlite_error(tmp_path):
     with open(corrupt_db, "w", encoding="utf-8") as f:
         f.write("NOT A SQLITE FILE")
 
-    model = CouncilBoardModel(db_path=corrupt_db, hub_url="http://invalid.hub.local:9999")
-    assert model.fetch_threads() == []
-    assert model.fetch_messages("any_thread") == []
+    with patch("board_viewer.try_hub_request", return_value=None):
+        model = CouncilBoardModel(db_path=corrupt_db, hub_url="http://127.0.0.1:1")
+        assert model.fetch_threads() == []
+        assert model.fetch_messages("any_thread") == []
 
 
 def test_board_viewer_sqlite_flow(tmp_path):
@@ -117,31 +119,32 @@ def test_board_viewer_sqlite_flow(tmp_path):
     conn.commit()
     conn.close()
 
-    model = CouncilBoardModel(db_path=db_file, hub_url="http://invalid.hub.local:9999")
-    threads = model.fetch_threads()
-    assert len(threads) == 1
-    assert threads[0]["id"] == "run_20260920_053939_797884d6"
+    with patch("board_viewer.try_hub_request", return_value=None):
+        model = CouncilBoardModel(db_path=db_file, hub_url="http://127.0.0.1:1")
+        threads = model.fetch_threads()
+        assert len(threads) == 1
+        assert threads[0]["id"] == "run_20260920_053939_797884d6"
 
-    msgs = model.fetch_messages("run_20260920_053939_797884d6")
-    assert len(msgs) == 2
-    assert msgs[0]["node_id"] == "desktop"
-    assert msgs[1]["node_id"] == "laptop"
+        msgs = model.fetch_messages("run_20260920_053939_797884d6")
+        assert len(msgs) == 2
+        assert msgs[0]["node_id"] == "desktop"
+        assert msgs[1]["node_id"] == "laptop"
 
-    renderer = BoardViewerRenderer(model)
+        renderer = BoardViewerRenderer(model)
 
-    # Compact handheld mode (<100 cols)
-    compact = renderer.render_snapshot(width=80, height=24)
-    assert "KNOT COUNCIL BOARD" in compact
-    assert "@desktop" in compact
-    assert "@laptop" in compact
-    assert "FINAL" in compact
+        # Compact handheld mode (<100 cols)
+        compact = renderer.render_snapshot(width=80, height=24)
+        assert "KNOT COUNCIL BOARD" in compact
+        assert "@desktop" in compact
+        assert "@laptop" in compact
+        assert "FINAL" in compact
 
-    # Wide desktop mode (>=100 cols)
-    wide = renderer.render_snapshot(width=120, height=30)
-    assert "COUNCIL THREADS" in wide
-    assert "Grand Audit Thread" in wide
-    assert "@desktop" in wide
-    assert "@laptop" in wide
+        # Wide desktop mode (>=100 cols)
+        wide = renderer.render_snapshot(width=120, height=30)
+        assert "COUNCIL THREADS" in wide
+        assert "Grand Audit Thread" in wide
+        assert "@desktop" in wide
+        assert "@laptop" in wide
 
 
 def test_board_viewer_hub_mock():
@@ -212,8 +215,9 @@ def test_limit_visualizer_aggregator_local_fallback(tmp_path, monkeypatch):
             return []
         return real_glob(pattern, *args, **kwargs)
 
-    aggregator = QuotaDataAggregator(hub_url="http://invalid.hub.local:9999")
-    with patch("core.hub.limit_visualizer.glob.glob", side_effect=hermetic_glob):
+    aggregator = QuotaDataAggregator(hub_url="http://127.0.0.1:1")
+    with patch("core.hub.limit_visualizer.try_hub_request", return_value=None), \
+         patch("core.hub.limit_visualizer.glob.glob", side_effect=hermetic_glob):
         nodes, _ = aggregator.fetch_all()
     assert aggregator.using_hub is False
     node_ids = {n["id"] for n in nodes}
@@ -221,14 +225,16 @@ def test_limit_visualizer_aggregator_local_fallback(tmp_path, monkeypatch):
     assert "rog-ally" not in node_ids
     assert "ghost-node" not in node_ids
 
-    # 2. When zero manifests exist at all, synthetic defaults are used for smoke rendering
+    # 2. When zero manifests exist at all, generic synthetic defaults are used for smoke rendering
     empty_home = tmp_path / "empty_home"
     empty_home.mkdir()
     monkeypatch.setenv("HOME", str(empty_home))
-    with patch("core.hub.limit_visualizer.glob.glob", return_value=[]):
+    monkeypatch.delenv("KNOT_NODE_ID", raising=False)
+    with patch("core.hub.limit_visualizer.try_hub_request", return_value=None), \
+         patch("core.hub.limit_visualizer.glob.glob", return_value=[]):
         nodes_empty, _ = aggregator.fetch_all()
-        assert len(nodes_empty) >= 4
-        assert {"desktop", "laptop", "rog-ally", "steamdeck"}.issubset({n["id"] for n in nodes_empty})
+        assert len(nodes_empty) >= 2
+        assert {"anchor", "strand-1"}.issubset({n["id"] for n in nodes_empty})
 
 
 def test_limit_visualizer_aggregator_hub_mock():
@@ -238,8 +244,8 @@ def test_limit_visualizer_aggregator_hub_mock():
             "id": "steamdeck",
             "hostname": "steamdeck",
             "status": "ONLINE",
-            "ip": "100.64.0.4",
-            "selected_model": "gemini-3.8-flash-high",
+            "ip": "192.0.2.14",
+            "selected_model": "gemini-helium-high",
             "quota_5h_gemini": 0.50,
             "quota_weekly_gemini": 0.90,
             "quota_data": {
@@ -324,8 +330,8 @@ def test_limit_visualizer_rendering():
             "id": "desktop",
             "hostname": "@desktop",
             "status": "ONLINE",
-            "ip": "100.64.0.1",
-            "selected_model": "gemini-3.1-pro-high",
+            "ip": "192.0.2.11",
+            "selected_model": "gemini-4-neon-high",
             "quota_5h_gemini": 0.95,
             "quota_weekly_gemini": 1.0,
             "account": {"email": "primary@knot.mesh", "profile": "primary"},
@@ -338,8 +344,8 @@ def test_limit_visualizer_rendering():
             "id": "laptop",
             "hostname": "laptop-box",
             "status": "ONLINE",
-            "ip": "100.64.0.2",
-            "selected_model": "gemini-3.8-flash-high",
+            "ip": "192.0.2.12",
+            "selected_model": "gemini-helium-high",
             "quota_5h_gemini": 0.35,
             "quota_weekly_gemini": 0.80,
             "account": {"email": "work@knot.mesh", "profile": "work"},
@@ -362,7 +368,7 @@ def test_limit_visualizer_rendering():
     assert "KNOT ANTIGRAVITY QUOTA MONITOR" in compact
     assert "desktop" in compact
     assert "laptop" in compact
-    assert "gemini-3.1-pro-high" in compact
+    assert "gemini-4-neon-high" in compact
     assert "Valid (primary)" in compact
     assert "Valid (work)" in compact
 
@@ -388,7 +394,7 @@ def test_limit_visualizer_starter_quota_weekly_only():
         "id": "steamdeck",
         "hostname": "steamdeck-eos",
         "status": "ONLINE",
-        "selected_model": "gemini-3.8-flash-high",
+        "selected_model": "gemini-helium-high",
         "quota_5h_gemini": None,
         "quota_weekly_gemini": 1.0,
         "quota_data": {
@@ -413,19 +419,19 @@ def test_limit_visualizer_starter_quota_weekly_only():
 # ==============================================================================
 
 def test_cli_smoke_render_once():
-    cmd1 = [sys.executable, os.path.join(COUNCIL_SCRIPTS, "board_viewer.py"), "--render-once", "--compact"]
+    cmd1 = [sys.executable, os.path.join(COUNCIL_SCRIPTS, "board_viewer.py"), "--hub-url", "http://127.0.0.1:1", "--render-once", "--compact"]
     res1 = subprocess.run(cmd1, capture_output=True, text=True, check=True)
     assert "KNOT" in res1.stdout
 
-    cmd2 = [sys.executable, os.path.join(COUNCIL_SCRIPTS, "board_viewer.py"), "--render-once", "--wide"]
+    cmd2 = [sys.executable, os.path.join(COUNCIL_SCRIPTS, "board_viewer.py"), "--hub-url", "http://127.0.0.1:1", "--render-once", "--wide"]
     res2 = subprocess.run(cmd2, capture_output=True, text=True, check=True)
     assert "KNOT" in res2.stdout
 
-    cmd3 = [sys.executable, os.path.join(REPO_ROOT, "core", "hub", "limit_visualizer.py"), "--render-once", "--compact"]
+    cmd3 = [sys.executable, os.path.join(REPO_ROOT, "core", "hub", "limit_visualizer.py"), "--hub-url", "http://127.0.0.1:1", "--render-once", "--compact"]
     res3 = subprocess.run(cmd3, capture_output=True, text=True, check=True)
     assert "KNOT" in res3.stdout
 
-    cmd4 = [sys.executable, os.path.join(REPO_ROOT, "core", "hub", "limit_visualizer.py"), "--render-once", "--wide"]
+    cmd4 = [sys.executable, os.path.join(REPO_ROOT, "core", "hub", "limit_visualizer.py"), "--hub-url", "http://127.0.0.1:1", "--render-once", "--wide"]
     res4 = subprocess.run(cmd4, capture_output=True, text=True, check=True)
     assert "KNOT" in res4.stdout
 
@@ -465,9 +471,9 @@ def test_hub_filters_unregistered_ghost_nodes_and_deletes(tmp_path, monkeypatch)
 
     db_file = str(tmp_path / "hub.db")
     db = hub_mod.Database(db_file)
-    db.register_node_heartbeat("desktop", "kuasha-z490ud", ["anchor"])
-    db.register_node_heartbeat("steamdeck", "psl-0000", ["handheld"], power={"on_ac": False, "battery_percent": 90})
-    db.register_node_heartbeat("rog-ally", "psl-0000", ["handheld"])
+    db.register_node_heartbeat("desktop", "anchor-workstation", ["anchor"])
+    db.register_node_heartbeat("steamdeck", "handheld-01", ["handheld"], power={"on_ac": False, "battery_percent": 90})
+    db.register_node_heartbeat("rog-ally", "handheld-01", ["handheld"])
 
     # With active swarm manifests containing only desktop & steamdeck, rog-ally is filtered out
     with patch.object(hub_mod, "get_registered_swarm_node_ids", return_value={"desktop", "steamdeck"}):
@@ -550,7 +556,7 @@ def test_hub_post_nodes_remove_endpoint(tmp_path):
     TestHandler.db = db
     server = hub_mod.ThreadingHTTPServer(("127.0.0.1", 0), TestHandler)
     port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
 
     def post_remove(payload):

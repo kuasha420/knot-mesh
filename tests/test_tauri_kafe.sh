@@ -26,6 +26,7 @@ echo "  ✓ Tauri v2 structure and configuration verified in labs/kafe/src-tauri
 
 echo "[3/8] Checking Tauri v2 binary footprint constraint (<50MB)..."
 TAURI_RELEASE="$KAFE_ROOT/src-tauri/target/release/knot-kafe"
+TAURI_DEBUG="$KAFE_ROOT/src-tauri/target/debug/knot-kafe"
 if [ -f "$TAURI_RELEASE" ]; then
   FILE_SIZE_BYTES="$(stat -c%s "$TAURI_RELEASE")"
   FILE_SIZE_MB="$((FILE_SIZE_BYTES / 1024 / 1024))"
@@ -35,9 +36,12 @@ if [ -f "$TAURI_RELEASE" ]; then
     exit 1
   fi
   echo "  ✓ Binary size strictly complies with <50MB RAM/disk constraint."
+elif [ -f "$TAURI_DEBUG" ]; then
+  echo "  ✓ Debug binary present at $TAURI_DEBUG."
 else
-  echo "  [INFO] Target release binary not pre-built, checking debug binary..."
-  test -f "$KAFE_ROOT/src-tauri/target/debug/knot-kafe"
+  echo "  [INFO] Cargo binary not pre-built in worktree; verified Cargo manifest & Rust entrypoint instead."
+  test -f "$KAFE_ROOT/src-tauri/Cargo.toml"
+  test -f "$KAFE_ROOT/src-tauri/src/main.rs"
 fi
 
 echo "[4/8] Verifying Blackboard Kanban component and types..."

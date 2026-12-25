@@ -10,12 +10,115 @@ export KNOT_ROOT="$REPO_ROOT"
 export PATH="$REPO_ROOT/bin:$PATH"
 
 TEST_SANDBOX="$(mktemp -d /tmp/knot_auth_test.XXXXXX)"
+export HOME="$TEST_SANDBOX/home"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_CACHE_HOME="$HOME/.cache"
+export XDG_STATE_HOME="$HOME/.local/state"
+export KNOT_RUNTIME_DIR="$TEST_SANDBOX/run"
 export KNOT_TEST_AUTH_DIR="$TEST_SANDBOX/auth"
 export KNOT_TEST_UPSTREAM_TOKEN="$TEST_SANDBOX/upstream/antigravity-oauth-token"
 export KNOT_TEST_IDE_TOKEN="$TEST_SANDBOX/upstream_ide/oauth-token.json"
+unset KNOT_NODE_ID KNOT_ACTIVE_SWARM KNOT_RUN_ID KNOT_COUNCIL_RUN_ID
+export KNOT_HUB_URL="http://127.0.0.1:1"
 
-mkdir -p "$TEST_SANDBOX/upstream"
-mkdir -p "$TEST_SANDBOX/upstream_ide"
+MOCK_BIN="$TEST_SANDBOX/mock_bin"
+mkdir -p "$HOME/.config/knot/swarms/testswarm/nodes" \
+         "$HOME/.local/state/knot" \
+         "$HOME/.cache/knot" \
+         "$KNOT_RUNTIME_DIR" \
+         "$TEST_SANDBOX/upstream" \
+         "$TEST_SANDBOX/upstream_ide" \
+         "$MOCK_BIN"
+
+# Stub external network/LLM binaries so auth import/status/council dry-run are 100% hermetic
+cat << 'MOCK_AGY_EOF' > "$MOCK_BIN/agy"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "--version" ]; then
+  echo "antigravity 1.0.0-mock"
+  exit 0
+fi
+echo '{"window":"5h","status":"SUCCESS","total_tokens":0}'
+exit 0
+MOCK_AGY_EOF
+chmod +x "$MOCK_BIN/agy"
+
+cat << 'MOCK_CURL_EOF' > "$MOCK_BIN/curl"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 7
+MOCK_CURL_EOF
+chmod +x "$MOCK_BIN/curl"
+
+cat << 'MOCK_SSH_EOF' > "$MOCK_BIN/ssh"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 255
+MOCK_SSH_EOF
+chmod +x "$MOCK_BIN/ssh"
+
+cat << 'MOCK_AVAHI_EOF' > "$MOCK_BIN/avahi-resolve"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 1
+MOCK_AVAHI_EOF
+chmod +x "$MOCK_BIN/avahi-resolve"
+
+cat << 'MOCK_NMAP_EOF' > "$MOCK_BIN/nmap"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+MOCK_NMAP_EOF
+chmod +x "$MOCK_BIN/nmap"
+
+cat << 'MOCK_NC_EOF' > "$MOCK_BIN/nc"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  if [ "$arg" = "127.0.0.1" ]; then
+    exit 0
+  fi
+done
+exit 1
+MOCK_NC_EOF
+chmod +x "$MOCK_BIN/nc"
+
+cat << 'MOCK_PING_EOF' > "$MOCK_BIN/ping"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  if [ "$arg" = "127.0.0.1" ]; then
+    exit 0
+  fi
+done
+exit 1
+MOCK_PING_EOF
+chmod +x "$MOCK_BIN/ping"
+
+export PATH="$MOCK_BIN:$REPO_ROOT/bin:$PATH"
+
+# Seed minimal local swarm manifest inside isolated HOME
+LOCAL_HOST="$(bash -c "source '$REPO_ROOT/core/lib.sh' && knot_detect_hostname")"
+echo "testswarm" > "$HOME/.local/state/knot/active_swarm"
+echo "testswarm" > "$HOME/.config/knot/active_swarm"
+echo "desktop" > "$HOME/.config/knot/node_id"
+cat << SWARM_EOF > "$HOME/.config/knot/swarms/testswarm/swarm.conf"
+SWARM_ID="testswarm"
+SWARM_NAME="Auth Test Swarm"
+ANCHOR_ID="desktop"
+ANCHOR_HOST="$LOCAL_HOST"
+HUB_PORT=4242
+SWARM_EOF
+cat << NODE_EOF > "$HOME/.config/knot/swarms/testswarm/nodes/desktop.json"
+{
+  "id": "desktop",
+  "hostname": "$LOCAL_HOST",
+  "role": "anchor",
+  "user": "testuser",
+  "port": 22,
+  "ip_hint": "127.0.0.1"
+}
+NODE_EOF
 
 cleanup() {
   local rc=$?
@@ -288,7 +391,9 @@ echo "  [PASS] Mission-scoped profile stickiness and isolation verified."
 # Test 13: Mission meta.json Profile Pinning (knot council start --auth-profile)
 # ------------------------------------------------------------------------------
 echo "--- [13/13] Testing council start --auth-profile meta.json pinning ---"
-council_dry="$(knot council start --dry-run --db mesh --auth-profile gamma 2>&1)"
+mkdir -p "$HOME/.gemini/antigravity-cli"
+cp "$synth_token_gamma" "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+council_dry="$(knot council start --dry-run --db mesh --nodes desktop --auth-profile gamma 2>&1)"
 echo "$council_dry" | grep -q "Dry run completed successfully"
 run_id="$(echo "$council_dry" | grep -o 'run_[0-9_]*[a-zA-Z0-9]*' | head -n1)"
 

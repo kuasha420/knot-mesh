@@ -37,15 +37,63 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 
 FAKE_BIN="$TMP_DIR/fake_bin"
 mkdir -p "$FAKE_BIN"
-# Populate FAKE_BIN with symlinks to system binaries except 'hostname'
-for p in /bin/* /usr/bin/*; do
-  [ -e "$p" ] || continue
-  b="$(basename "$p")"
-  if [ "$b" != "hostname" ] && [ ! -e "$FAKE_BIN/$b" ]; then
-    ln -s "$p" "$FAKE_BIN/$b"
+# Populate FAKE_BIN with symlinks to system binaries except 'hostname' (fast Python implementation)
+python3 - "$FAKE_BIN" << 'PYEOF'
+import os, sys
+fake_bin = sys.argv[1]
+for src_dir in ("/bin", "/usr/bin"):
+    if not os.path.isdir(src_dir):
+        continue
+    for name in os.listdir(src_dir):
+        if name == "hostname":
+            continue
+        dst = os.path.join(fake_bin, name)
+        if not os.path.lexists(dst):
+            os.symlink(os.path.join(src_dir, name), dst)
+PYEOF
+NEW_PATH="$FAKE_BIN"
+
+MOCK_NET_BIN="$TMP_DIR/mock_net_bin"
+mkdir -p "$MOCK_NET_BIN"
+cat << 'MOCK_NC_EOF' > "$MOCK_NET_BIN/nc"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  if [ "$arg" = "127.0.0.1" ]; then
+    exit 0
   fi
 done
-NEW_PATH="$FAKE_BIN"
+exit 1
+MOCK_NC_EOF
+chmod +x "$MOCK_NET_BIN/nc"
+
+cat << 'MOCK_PING_EOF' > "$MOCK_NET_BIN/ping"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  if [ "$arg" = "127.0.0.1" ]; then
+    exit 0
+  fi
+done
+exit 1
+MOCK_PING_EOF
+chmod +x "$MOCK_NET_BIN/ping"
+
+cat << 'MOCK_AVAHI_EOF' > "$MOCK_NET_BIN/avahi-resolve"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 1
+MOCK_AVAHI_EOF
+chmod +x "$MOCK_NET_BIN/avahi-resolve"
+
+cat << 'MOCK_NMAP_EOF' > "$MOCK_NET_BIN/nmap"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+MOCK_NMAP_EOF
+chmod +x "$MOCK_NET_BIN/nmap"
+
+export PATH="$MOCK_NET_BIN:$PATH"
 
 # Verify hostname is indeed missing in this test subshell
 if PATH="$NEW_PATH" command -v hostname >/dev/null; then

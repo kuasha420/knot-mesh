@@ -13,33 +13,67 @@ echo "==========================================================================
 echo ">>> Knot Mesh: Running Issue #70 CLI Help & Exit Code Verification Suite"
 echo "================================================================================"
 
-test_passed=0
-test_total=0
+RESULTS_DIR="$(mktemp -d)"
+cleanup() {
+  rm -rf "$RESULTS_DIR"
+}
+trap cleanup EXIT
 
-assert_exit_code() {
-  local expected="$1"
-  local description="$2"
-  shift 2
+MAX_JOBS="${KNOT_CLI_HELP_JOBS:-8}"
+if ! [[ "$MAX_JOBS" =~ ^[0-9]+$ ]] || [ "$MAX_JOBS" -lt 1 ]; then
+  MAX_JOBS=8
+fi
+
+test_total=0
+active_jobs=0
+PIDS=()
+
+wait_one_batch() {
+  for pid in "${PIDS[@]}"; do
+    if ! wait "$pid"; then
+      : # Per-test status is recorded atomically in $RESULTS_DIR/<idx>.rc
+    fi
+  done
+  PIDS=()
+  active_jobs=0
+}
+
+run_assert_exit_code() {
+  local idx="$1"
+  local expected="$2"
+  local description="$3"
+  shift 3
   local cmd=("$@")
-  
-  test_total=$((test_total + 1))
+
   local actual=0
   local output=""
   output="$("${cmd[@]}" 2>&1)" || actual=$?
 
   if [ "$actual" -eq "$expected" ]; then
-    test_passed=$((test_passed + 1))
-    echo "  [PASS] $description (exit $actual, expected $expected)"
+    echo "0" > "$RESULTS_DIR/${idx}.rc"
+    echo "  [PASS] $description (exit $actual, expected $expected)" > "$RESULTS_DIR/${idx}.msg"
   else
-    echo "  [FAIL] $description (exit $actual, expected $expected)"
-    echo "         Command: ${cmd[*]}"
-    echo "         Output : $output"
-    return 1
+    echo "1" > "$RESULTS_DIR/${idx}.rc"
+    {
+      echo "  [FAIL] $description (exit $actual, expected $expected)"
+      echo "         Command: ${cmd[*]}"
+      echo "         Output : $output"
+    } > "$RESULTS_DIR/${idx}.msg"
   fi
 }
 
-echo ""
-echo "--- 1. Root Command Help & Default Invocation (Exit 0) ---"
+assert_exit_code() {
+  test_total=$((test_total + 1))
+  local idx="$test_total"
+  run_assert_exit_code "$idx" "$@" &
+  PIDS+=($!)
+  active_jobs=$((active_jobs + 1))
+  if [ "$active_jobs" -ge "$MAX_JOBS" ]; then
+    wait_one_batch
+  fi
+}
+
+# --- 1. Root Command Help & Default Invocation (Exit 0) ---
 assert_exit_code 0 "knot (bare invocation)" "$KNOT_BIN"
 assert_exit_code 0 "knot -h" "$KNOT_BIN" -h
 assert_exit_code 0 "knot --help" "$KNOT_BIN" --help
@@ -48,8 +82,7 @@ assert_exit_code 0 "knot -v" "$KNOT_BIN" -v
 assert_exit_code 0 "knot --version" "$KNOT_BIN" --version
 assert_exit_code 0 "knot version" "$KNOT_BIN" version
 
-echo ""
-echo "--- 2. Subcommands Help: -h and --help (Exit 0) ---"
+# --- 2. Subcommands Help: -h and --help (Exit 0) ---
 SUBCOMMANDS=(
   "onboard"
   "update"
@@ -90,21 +123,20 @@ for sub in "${SUBCOMMANDS[@]}"; do
   assert_exit_code 0 "knot $sub --help" "$KNOT_BIN" "$sub" --help
 done
 
-echo ""
-echo "--- 3. Root Help Documentation Coverage (Exit 0) ---"
+# --- 3. Root Help Documentation Coverage (Exit 0) ---
 HELP_OUTPUT="$("$KNOT_BIN" --help)"
 for sub in "${SUBCOMMANDS[@]}"; do
   test_total=$((test_total + 1))
   if echo "$HELP_OUTPUT" | grep -qE "knot $sub[ \[]"; then
-    test_passed=$((test_passed + 1))
-    echo "  [PASS] knot --help documents 'knot $sub'"
+    echo "0" > "$RESULTS_DIR/${test_total}.rc"
+    echo "  [PASS] knot --help documents 'knot $sub'" > "$RESULTS_DIR/${test_total}.msg"
   else
-    echo "  [FAIL] knot --help missing documentation for 'knot $sub'"
+    echo "1" > "$RESULTS_DIR/${test_total}.rc"
+    echo "  [FAIL] knot --help missing documentation for 'knot $sub'" > "$RESULTS_DIR/${test_total}.msg"
   fi
 done
 
-echo ""
-echo "--- 4. Nested Subcommand Help (Exit 0) ---"
+# --- 4. Nested Subcommand Help (Exit 0) ---
 NESTED_COMMANDS=(
   "council start"
   "council steer"
@@ -159,8 +191,7 @@ for nested in "${NESTED_COMMANDS[@]}"; do
   assert_exit_code 0 "knot $nested --help" "$KNOT_BIN" $nested --help
 done
 
-echo ""
-echo "--- 5. Invalid Commands & Subcommands (Exit 1) ---"
+# --- 5. Invalid Commands & Subcommands (Exit 1) ---
 assert_exit_code 1 "knot unknown-root-cmd" "$KNOT_BIN" unknown-root-cmd
 assert_exit_code 1 "knot council unknown-action" "$KNOT_BIN" council unknown-action
 assert_exit_code 1 "knot swarm unknown-action" "$KNOT_BIN" swarm unknown-action
@@ -183,8 +214,7 @@ assert_exit_code 1 "knot clip unknown-action" "$KNOT_BIN" clip unknown-action
 assert_exit_code 1 "knot topology unknown-sub" "$KNOT_BIN" topology unknown-sub
 assert_exit_code 1 "knot node unknown-action" "$KNOT_BIN" node unknown-action
 
-echo ""
-echo "--- 6. Unknown Flags (Exit 1) ---"
+# --- 6. Unknown Flags (Exit 1) ---
 assert_exit_code 1 "knot --unknown-flag" "$KNOT_BIN" --unknown-flag
 assert_exit_code 1 "knot council --unknown-flag" "$KNOT_BIN" council --unknown-flag
 assert_exit_code 1 "knot worktree --unknown-flag" "$KNOT_BIN" worktree --unknown-flag
@@ -197,6 +227,17 @@ assert_exit_code 1 "knot clip --unknown-flag" "$KNOT_BIN" clip --unknown-flag
 assert_exit_code 1 "knot topology --unknown-flag" "$KNOT_BIN" topology --unknown-flag
 assert_exit_code 1 "knot node --unknown-flag" "$KNOT_BIN" node --unknown-flag
 assert_exit_code 1 "knot offboard --unknown-flag" "$KNOT_BIN" offboard --unknown-flag
+
+wait_one_batch
+
+test_passed=0
+for idx in $(seq 1 "$test_total"); do
+  cat "$RESULTS_DIR/${idx}.msg"
+  rc="$(cat "$RESULTS_DIR/${idx}.rc")"
+  if [ "$rc" -eq 0 ]; then
+    test_passed=$((test_passed + 1))
+  fi
+done
 
 echo ""
 echo "================================================================================"

@@ -468,6 +468,28 @@ exit 0
 MOCK_DF_EOF
 chmod +x "$MOCK_BIN/deskflow-core"
 
+# Fast hermetic resolver/network stubs
+cat << 'MOCK_CURL_EOF' > "$MOCK_BIN/curl"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 7
+MOCK_CURL_EOF
+chmod +x "$MOCK_BIN/curl"
+
+cat << 'MOCK_AVAHI_EOF' > "$MOCK_BIN/avahi-resolve"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 1
+MOCK_AVAHI_EOF
+chmod +x "$MOCK_BIN/avahi-resolve"
+
+cat << 'MOCK_NMAP_EOF' > "$MOCK_BIN/nmap"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+MOCK_NMAP_EOF
+chmod +x "$MOCK_BIN/nmap"
+
 # Swarm Profile
 cat << 'CONF_EOF' > "$SWARM_DIR/swarm.conf"
 SWARM_ID="testswarm"

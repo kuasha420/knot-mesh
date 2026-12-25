@@ -198,13 +198,15 @@ grep -q "btrfs-progs" "$DOCS_FILE"
 grep -q "Timeshift" "$DOCS_FILE"
 echo "  -> Clean separation of Active Product Companions and Historical Registry verified: OK"
 
-echo "=== [Test 5] Live Companion Probe Execution & Regex Validation ==="
-# Test live probe commands and regex matching on installed binaries
+echo "=== [Test 5] Companion Regex Contract & Installed Host Probe Validation ==="
+# Validate regex contracts for ALL companions, and run live probes for installed host companions
+# (gracefully skipping optional/historical binaries or kernel modules absent on custom/CI kernels).
 export REGISTRY_FILE
 python3 - << 'EOF'
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -214,8 +216,12 @@ with open(registry_path, "r", encoding="utf-8") as f:
     data = json.load(f)
 
 companions = data.get("companions", {})
+CORE_UNIVERSAL = {"bash", "python", "jq", "git", "openssh", "iproute2", "curl"}
+
+regex_checked = 0
 tested = 0
 passed = 0
+skipped = 0
 failed = []
 
 env = os.environ.copy()
@@ -224,54 +230,113 @@ env.pop("WAYLAND_DISPLAY", None)
 env.pop("QT_QPA_PLATFORM", None)
 
 for cid, comp in companions.items():
+    regex = comp["version_regex"]
+    try:
+        compiled = re.compile(regex, re.MULTILINE)
+        if compiled.groups < 1:
+            failed.append(f"[{cid}] version_regex '{regex}' has no capturing group")
+            continue
+        regex_checked += 1
+    except re.error as e:
+        failed.append(f"[{cid}] Invalid version_regex '{regex}': {e}")
+        continue
+
     verified_anchor = comp.get("verified_node_versions", {}).get("anchor_desktop")
     if not verified_anchor or verified_anchor == "Not Installed":
         continue
-    
+
     probe = comp["probe_command"]
-    regex = comp["version_regex"]
     shell_filter = comp.get("shell_extraction_filter")
-    
+    binary = comp.get("binary")
+    is_core = cid in CORE_UNIVERSAL
+
+    # Skip optional/historical kernel module probes when module is absent on host kernel (e.g. vkms on zen/CI kernels)
+    if probe.strip().startswith("modinfo "):
+        mod_check = subprocess.run(
+            ["bash", "-c", probe],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        mod_out = (mod_check.stdout + "\n" + mod_check.stderr).strip()
+        if "modinfo: ERROR:" in mod_out or "not found" in mod_out.lower() or "no such file" in mod_out.lower():
+            if not is_core:
+                skipped += 1
+                continue
+
+    # Skip Arch-only pacman probes on non-Arch hosts (e.g. Ubuntu CI)
+    if "pacman " in probe and shutil.which("pacman") is None:
+        skipped += 1
+        continue
+
+    # For non-core companions whose probe directly invokes a binary not installed on this host, skip gracefully
+    if not is_core and binary and not probe.strip().startswith(("pacman ", "python3 ", "modinfo ")):
+        first_tok = probe.strip().split()[0]
+        if "=" in first_tok and len(probe.strip().split()) > 1:
+            first_tok = probe.strip().split()[1]
+        if first_tok.startswith("/"):
+            if not os.path.exists(first_tok):
+                skipped += 1
+                continue
+        elif shutil.which(binary) is None and shutil.which(first_tok) is None:
+            skipped += 1
+            continue
+
     try:
         proc = subprocess.run(
             ["bash", "-c", probe],
             env=env,
             capture_output=True,
             text=True,
-            timeout=10
+            timeout=10,
         )
         combined = proc.stdout + (("\n" + proc.stderr) if proc.stderr else "")
-        match = re.search(regex, combined.strip(), re.MULTILINE)
-        if not match:
-            failed.append(f"[{cid}] Regex '{regex}' failed to match output of '{probe}': {repr(combined.strip()[:100])}")
+        combined_low = combined.lower()
+
+        # Gracefully skip optional/platform-specific companions missing on headless/non-Arch hosts
+        if not is_core and (
+            "command not found" in combined_low
+            or "no such file or directory" in combined_low
+            or "modulenotfounderror" in combined_low
+            or ("package '" in combined_low and "was not found" in combined_low)
+        ):
+            skipped += 1
             continue
-        extracted_ver = match.group(1)
-        
+
+        match = compiled.search(combined.strip())
+        if not match:
+            failed.append(f"[{cid}] Regex '{regex}' failed to match output of '{probe}': {repr(combined.strip()[:120])}")
+            continue
+
         if shell_filter:
             shell_proc = subprocess.run(
                 ["bash", "-c", f"{probe} | {shell_filter}"],
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=10
+                timeout=10,
             )
             extracted_shell = shell_proc.stdout.strip()
             if not extracted_shell:
                 failed.append(f"[{cid}] Shell filter '{shell_filter}' produced empty output on '{probe}'")
                 continue
-        
+
         tested += 1
         passed += 1
     except Exception as e:
         failed.append(f"[{cid}] Error executing probe '{probe}': {e}")
 
-print(f"  -> Live probes verified: {passed}/{tested} installed companions passed regex and filter validation")
+print(f"  -> Regex contracts compiled: {regex_checked}/{len(companions)}")
+print(f"  -> Live probes verified: {passed}/{tested} installed companions passed ({skipped} optional/absent skipped)")
+if tested < len(CORE_UNIVERSAL):
+    failed.append(f"Expected at least {len(CORE_UNIVERSAL)} core universal probes to execute, only ran {tested}")
 if failed:
-    print(f"Error: {len(failed)} live companion probes failed:", file=sys.stderr)
+    print(f"Error: {len(failed)} companion validation checks failed:", file=sys.stderr)
     for err in failed:
         print(f"  - {err}", file=sys.stderr)
     sys.exit(1)
 EOF
-echo "  -> Live probe validation on host companions: OK"
+echo "  -> Companion regex & installed host probe validation: OK"
 
 echo "=== [✓] ALL DEPENDENCY MATRIX & REGISTRY TESTS PASSED! ==="

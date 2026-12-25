@@ -254,6 +254,35 @@ exit 0
 MOCK_SYS_EOF
 chmod +x "$MOCK_BIN/systemctl"
 
+cat << 'MOCK_AVAHI_EOF' > "$MOCK_BIN/avahi-resolve"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 1
+MOCK_AVAHI_EOF
+chmod +x "$MOCK_BIN/avahi-resolve"
+
+cat << 'MOCK_NMAP_EOF' > "$MOCK_BIN/nmap"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+MOCK_NMAP_EOF
+chmod +x "$MOCK_BIN/nmap"
+
+cat << 'MOCK_NC_EOF' > "$MOCK_BIN/nc"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+MOCK_NC_EOF
+chmod +x "$MOCK_BIN/nc"
+
+cat << 'MOCK_PING_EOF' > "$MOCK_BIN/ping"
+#!/usr/bin/env bash
+set -euo pipefail
+echo "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.200 ms"
+exit 0
+MOCK_PING_EOF
+chmod +x "$MOCK_BIN/ping"
+
 # Source modules with stubs
 source "$KNOT_ROOT/core/lib.sh"
 source "$KNOT_ROOT/core/modules/swarm_sync.sh"

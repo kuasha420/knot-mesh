@@ -440,6 +440,54 @@ exit 1
 MOCK_SUDO_EOF
 chmod +x "$MOCK_BIN/sudo"
 
+# 6. Fast hermetic network/resolver stubs (prevent mDNS/nmap/Hub timeouts under isolated HOME)
+cat << 'MOCK_CURL_EOF' > "$MOCK_BIN/curl"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 7
+MOCK_CURL_EOF
+chmod +x "$MOCK_BIN/curl"
+
+cat << 'MOCK_AVAHI_EOF' > "$MOCK_BIN/avahi-resolve"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 1
+MOCK_AVAHI_EOF
+chmod +x "$MOCK_BIN/avahi-resolve"
+
+cat << 'MOCK_NMAP_EOF' > "$MOCK_BIN/nmap"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+MOCK_NMAP_EOF
+chmod +x "$MOCK_BIN/nmap"
+
+cat << 'MOCK_NC_EOF' > "$MOCK_BIN/nc"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in
+    127.0.0.1|192.168.1.*) exit 0 ;;
+  esac
+done
+exit 1
+MOCK_NC_EOF
+chmod +x "$MOCK_BIN/nc"
+
+cat << 'MOCK_PING_EOF' > "$MOCK_BIN/ping"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in
+    127.0.0.1|192.168.1.*)
+      echo "64 bytes from $arg: icmp_seq=1 ttl=64 time=0.200 ms"
+      exit 0 ;;
+  esac
+done
+exit 1
+MOCK_PING_EOF
+chmod +x "$MOCK_BIN/ping"
+
 # -------------------------------------------------------------
 # Test Fixture Files Initialization
 # -------------------------------------------------------------

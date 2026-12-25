@@ -83,7 +83,7 @@ def hub_server_context():
     ssl_ctx.load_cert_chain(certfile=tls_info["cert_path"], keyfile=tls_info["key_path"])
     httpd.socket = ssl_ctx.wrap_socket(httpd.socket, server_side=True)
 
-    server_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    server_thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     server_thread.start()
 
     url = f"https://127.0.0.1:{port}"

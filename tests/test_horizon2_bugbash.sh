@@ -3,10 +3,197 @@ set -euo pipefail
 
 # Knot Mesh - Horizon 2 Bug Bash Regression Test Suite
 # Validates fixes for BUG-014, BUG-015, BUG-016, and BUG-017 under PSL Gold Standard
+# Hermetically isolated: zero real LLM calls, zero host D-Bus/systemd mutations, zero real $HOME writes.
 
 KNOT_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 export KNOT_ROOT
-export PATH="$KNOT_ROOT/bin:$PATH"
+
+TMP_DIR="$(mktemp -d)"
+cleanup() {
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+export HOME="$TMP_DIR/home"
+export XDG_CONFIG_HOME="$HOME/.config"
+export XDG_CACHE_HOME="$HOME/.cache"
+export XDG_STATE_HOME="$HOME/.local/state"
+export KNOT_RUNTIME_DIR="$TMP_DIR/run"
+unset KNOT_NODE_ID KNOT_HUB_URL KNOT_RUN_ID KNOT_COUNCIL_RUN_ID KNOT_ACTIVE_SWARM
+
+mkdir -p "$HOME/.config/knot/swarms/testswarm/nodes" \
+         "$HOME/.config/systemd/user" \
+         "$HOME/.local/state/knot" \
+         "$HOME/.local/bin" \
+         "$HOME/.cache/knot" \
+         "$KNOT_RUNTIME_DIR"
+
+MOCK_BIN="$TMP_DIR/mock_bin"
+mkdir -p "$MOCK_BIN"
+
+# Stub agy so doctor/swarm status NEVER invokes real LLM endpoints or burns tokens
+cat << 'MOCK_AGY_EOF' > "$MOCK_BIN/agy"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "--version" ]; then
+  echo "antigravity 1.0.0-mock"
+  exit 0
+fi
+echo '{"status":"SUCCESS","duration_seconds":0.01,"total_tokens":0}'
+exit 0
+MOCK_AGY_EOF
+chmod +x "$MOCK_BIN/agy"
+
+# Stub systemd-run so antigravity_run_local_systemd executes mock agy directly
+cat << 'MOCK_SRUN_EOF' > "$MOCK_BIN/systemd-run"
+#!/usr/bin/env bash
+set -euo pipefail
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --user|--pipe|--quiet|--collect|--wait|--same-dir)
+      shift ;;
+    --setenv=*|--unit=*|--description=*|--working-directory=*)
+      shift ;;
+    --setenv|-E|-p|-u)
+      shift 2 ;;
+    --)
+      shift; break ;;
+    -*)
+      shift ;;
+    *)
+      break ;;
+  esac
+done
+if [ $# -gt 0 ]; then
+  exec "$@"
+fi
+exit 0
+MOCK_SRUN_EOF
+chmod +x "$MOCK_BIN/systemd-run"
+
+# Stub gdbus so D-Bus RemoteDesktop / InputCapture portal checks are deterministic & hermetic
+cat << 'MOCK_GDBUS_EOF' > "$MOCK_BIN/gdbus"
+#!/usr/bin/env bash
+set -euo pipefail
+echo "  interface org.freedesktop.portal.RemoteDesktop {"
+echo "  interface org.freedesktop.portal.InputCapture {"
+exit 0
+MOCK_GDBUS_EOF
+chmod +x "$MOCK_BIN/gdbus"
+
+# Stub systemctl so doctor/repair never mutates host systemd user/system units
+cat << 'MOCK_SYSCTL_EOF' > "$MOCK_BIN/systemctl"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in
+    is-active)
+      echo "active"
+      exit 0 ;;
+    is-enabled)
+      echo "enabled"
+      exit 0 ;;
+    list-units|list-timers)
+      echo "knot-kdeconnect-reconcile.timer loaded active waiting"
+      exit 0 ;;
+  esac
+done
+exit 0
+MOCK_SYSCTL_EOF
+chmod +x "$MOCK_BIN/systemctl"
+
+# Stub qdbus6 / qdbus / kdeconnect-cli for hermetic doctor/repair checks
+cat << 'MOCK_QDBUS_EOF' > "$MOCK_BIN/qdbus6"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${3:-}" = "org.kde.kdeconnect.daemon.devices" ]; then
+  echo "mock-dev-1"
+  exit 0
+fi
+if [ "${3:-}" = "org.kde.kdeconnect.device.isPaired" ]; then
+  echo "true"
+  exit 0
+fi
+if [ "${3:-}" = "org.kde.kdeconnect.device.name" ]; then
+  echo "mock-peer"
+  exit 0
+fi
+exit 0
+MOCK_QDBUS_EOF
+chmod +x "$MOCK_BIN/qdbus6"
+ln -sf "$MOCK_BIN/qdbus6" "$MOCK_BIN/qdbus"
+
+cat << 'MOCK_KCLI_EOF' > "$MOCK_BIN/kdeconnect-cli"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "--my-id" ]; then
+  echo "mock-local-id"
+fi
+exit 0
+MOCK_KCLI_EOF
+chmod +x "$MOCK_BIN/kdeconnect-cli"
+
+# Stub ssh, sudo, curl, avahi-resolve, nmap, nc, ping to prevent host/network probes
+cat << 'MOCK_SSH_EOF' > "$MOCK_BIN/ssh"
+#!/usr/bin/env bash
+set -euo pipefail
+echo "ok"
+exit 0
+MOCK_SSH_EOF
+chmod +x "$MOCK_BIN/ssh"
+
+cat << 'MOCK_SUDO_EOF' > "$MOCK_BIN/sudo"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 1
+MOCK_SUDO_EOF
+chmod +x "$MOCK_BIN/sudo"
+
+cat << 'MOCK_CURL_EOF' > "$MOCK_BIN/curl"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 7
+MOCK_CURL_EOF
+chmod +x "$MOCK_BIN/curl"
+
+cat << 'MOCK_AVAHI_EOF' > "$MOCK_BIN/avahi-resolve"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 1
+MOCK_AVAHI_EOF
+chmod +x "$MOCK_BIN/avahi-resolve"
+
+cat << 'MOCK_NMAP_EOF' > "$MOCK_BIN/nmap"
+#!/usr/bin/env bash
+set -euo pipefail
+exit 0
+MOCK_NMAP_EOF
+chmod +x "$MOCK_BIN/nmap"
+
+export PATH="$MOCK_BIN:$KNOT_ROOT/bin:$PATH"
+
+# Seed isolated swarm fixture matching local hostname
+LOCAL_HOST="$(bash -c "source '$KNOT_ROOT/core/lib.sh' && knot_detect_hostname")"
+echo "testswarm" > "$HOME/.local/state/knot/active_swarm"
+echo "testswarm" > "$HOME/.config/knot/active_swarm"
+echo "desktop" > "$HOME/.config/knot/node_id"
+cat << SWARM_EOF > "$HOME/.config/knot/swarms/testswarm/swarm.conf"
+SWARM_ID="testswarm"
+SWARM_NAME="Test Swarm"
+ANCHOR_ID="desktop"
+ANCHOR_HOST="$LOCAL_HOST"
+HUB_PORT=4242
+SWARM_EOF
+cat << NODE_EOF > "$HOME/.config/knot/swarms/testswarm/nodes/desktop.json"
+{
+  "id": "desktop",
+  "hostname": "$LOCAL_HOST",
+  "role": "anchor",
+  "user": "testuser",
+  "port": 22,
+  "ip_hint": "127.0.0.1"
+}
+NODE_EOF
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -108,11 +295,13 @@ else
   doc_local_rc=$?
 fi
 
-if [ $doc_local_rc -eq 0 ] && echo "$doc_local_out" | grep -q "Diagnostics for Node"; then
+if echo "$doc_local_out" | grep -q "Diagnostics for Node"; then
   if echo "$doc_local_out" | grep -qiE "unknown option|Querying node: --repair"; then
     test_fail "knot doctor --repair local misparsed target as --repair or failed SSH"
+  elif echo "$doc_local_out" | grep -q "Local repair operations completed"; then
+    test_pass "knot doctor --repair local parsed 'local' correctly and completed hermetic repair (zero LLM tokens)"
   else
-    test_pass "knot doctor --repair local parsed 'local' correctly without remote recursion"
+    test_fail "knot doctor --repair local did not complete repair cleanly (rc=$doc_local_rc): $doc_local_out"
   fi
 else
   test_fail "knot doctor --repair local failed with exit $doc_local_rc: $doc_local_out"

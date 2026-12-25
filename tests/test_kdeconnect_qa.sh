@@ -108,6 +108,62 @@ cur_devices_2="$(awk -F= '/^customDevices=/ {print $2}' "$CFG_FILE")"
 echo "  -> KDE Connect customDevices INI parsing & idempotency: OK"
 
 echo "=== [Test 4] Wayland & Klipper Clipboard Pipeline Integrity ==="
+# Hermetic file-backed clipboard stubs (prevents mutating live host desktop clipboard & works on headless CI)
+CLIP_MOCK_BIN="$TMP_DIR/clip_mock_bin"
+CLIP_BUF="$TMP_DIR/clipboard.buf"
+mkdir -p "$CLIP_MOCK_BIN"
+: > "$CLIP_BUF"
+
+cat << 'CLIP_QDBUS_EOF' > "$CLIP_MOCK_BIN/qdbus6"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "org.kde.klipper" ] && [ "${2:-}" = "/klipper" ]; then
+  case "${3:-}" in
+    setClipboardContents|org.kde.klipper.klipper.setClipboardContents)
+      printf '%s' "${4:-}" > "$CLIP_BUF"
+      exit 0 ;;
+    getClipboardContents|org.kde.klipper.klipper.getClipboardContents)
+      cat "$CLIP_BUF"
+      exit 0 ;;
+  esac
+fi
+exit 1
+CLIP_QDBUS_EOF
+chmod +x "$CLIP_MOCK_BIN/qdbus6"
+ln -sf "$CLIP_MOCK_BIN/qdbus6" "$CLIP_MOCK_BIN/qdbus"
+
+cat << 'CLIP_WLC_EOF' > "$CLIP_MOCK_BIN/wl-copy"
+#!/usr/bin/env bash
+set -euo pipefail
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --type|-t) shift 2 ;;
+    -n|--trim-newline|--foreground|--primary) shift ;;
+    --) shift; break ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+if [ $# -gt 0 ]; then
+  printf '%s' "$*" > "$CLIP_BUF"
+else
+  cat > "$CLIP_BUF"
+fi
+exit 0
+CLIP_WLC_EOF
+chmod +x "$CLIP_MOCK_BIN/wl-copy"
+
+cat << 'CLIP_WLP_EOF' > "$CLIP_MOCK_BIN/wl-paste"
+#!/usr/bin/env bash
+set -euo pipefail
+cat "$CLIP_BUF"
+exit 0
+CLIP_WLP_EOF
+chmod +x "$CLIP_MOCK_BIN/wl-paste"
+
+export CLIP_BUF
+export PATH="$CLIP_MOCK_BIN:$PATH"
+
 # Source product module directly (PSL Rule 2)
 source "$KNOT_ROOT/core/lib.sh"
 source "$KNOT_ROOT/core/modules/kdeconnect.sh"
