@@ -15,6 +15,8 @@ import type {
   SwarmModelsState,
 } from '../types/knot';
 
+import { DEFAULT_MODEL_ID } from '../utils/models';
+
 interface RawBackendNode {
   id?: string;
   node_id?: NodeId;
@@ -53,7 +55,7 @@ const INITIAL_DEFAULT_NODES: MeshNode[] = [
     ping_ms: 0,
     capabilities: ['any', 'general', 'anchor', 'x86_64', 'high_memory'],
     last_seen: Math.floor(Date.now() / 1000),
-    selected_model: 'gemini-2.5-pro',
+    selected_model: DEFAULT_MODEL_ID,
   },
 ];
 
