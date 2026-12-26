@@ -57,7 +57,6 @@ The foundational infrastructure layer managing physical machines, hardware netwo
 
 ### Tier 2: Agent-to-Agent (A2A) Cognitive Swarm Layer
 The autonomous multi-agent intelligence layer orchestrating distributed AI agent instances across the mesh:
-- **Swarm Council Plane (`knot council`)**: Out-of-band collaborative deliberation across autonomous CLI agents with zero startup token overhead and topological Kitty confluence multiplexing.
 - **Linda Tuplespace & Blackboard Hub (`knot-hub`, `knot-agent`)**: Distributed state synchronization, atomic task leasing, and coordination.
 - **Lean Stateless MCP Gateway (`core/mcp/gateway.py`)**: Zero-dependency stdio Model Context Protocol server exposing the 4 canonical mesh tools (`knot_node_status`, `knot_quota_matrix`, `knot_exec_command`, `knot_swarm_topology`).
 - **Antigravity CLI Orchestrator (`core/modules/antigravity.sh`)**: Headless `agy` CLI discovery, session execution slices, and Gemini 4 quota tracking.
@@ -69,8 +68,8 @@ To maintain system stability, security, and predictability, Tier 1 and Tier 2 ad
 | Dimensional Aspect | Tier 1 (D2D Physical Workspace Fabric) | Tier 2 (A2A Cognitive Swarm Layer) |
 | :--- | :--- | :--- |
 | **Primary Domain** | Display compositors, Wayland input, hardware networking, PAM sudo, system power. | Autonomous multi-agent coordination, memory recall, LLM task fanout. |
-| **Authority Level** | System root / user desktop session privileges (`systemd`, `loginctl`, `pam`). | Application-level non-root processes (`agy`, `python3`, `knot council`). |
-| **State Persistence** | `/etc/knot/`, `/run/knot/` runtime locks, NetworkManager dispatchers. | `~/.config/knot/council.db`, Blackboard Hub state, native `/swarm` boards. |
+| **Authority Level** | System root / user desktop session privileges (`systemd`, `loginctl`, `pam`). | Application-level non-root processes (`agy`, `python3`, `knot`). |
+| **State Persistence** | `/etc/knot/`, `/run/knot/` runtime locks, NetworkManager dispatchers. | Blackboard Hub state, native `/swarm` boards. |
 | **Failure Domain** | Physical network disruption, DPMS sleep, Wayland portal restarts. | LLM quota exhaustion, agent task crashes, reasoning loops. |
 | **Isolation Contract** | Completely oblivious to agent deliberation and cognitive states. | Accesses Tier 1 strictly via typed CLI commands (`bin/knot`) or TLS REST API (`:4242`). |
 
@@ -282,79 +281,7 @@ Passwordless sudo execution is guarded dynamically via PAM execution check:
 
 ---
 
-## 10. Quarantined Web Cockpit (`labs/kafe/`) & Reactive EventBus
-
-- **Quarantined Experimental Lab**: Knot Kafe (Tauri v2 + React 19 + TypeScript + Tailwind CSS) lives in `labs/kafe/` and is decoupled from core headless mesh packaging.
-- **SSE Event Streaming**: Consumes continuous server-sent events from Knot Hub (`/events`) on port `:4242` for node status, task DAG orchestrations, GPU telemetry, and lease state.
-- **Local Development Build**: Production web bundles compile to `labs/kafe/web/dist` (gitignored, built on demand via `pnpm --dir labs/kafe/web build`). See [`labs/kafe/README.md`](labs/kafe/README.md).
-
----
-
-## 11. Out-of-Band Multi-Agent Swarm Council Architecture
-
-```
-┌───────────────────────────────────────────────────────────────────────────────────────┐
-│                      KNOT COUNCIL START --INTERACTIVE (--db mesh)                     │
-│                        Total Startup Tokens: EXACTLY 0 TOKENS                         │
-└──────────────────────────────────────────────────┬────────────────────────────────────┘
-                                                   │
-                                                   ▼
-┌───────────────────────────────────────────────────────────────────────────────────────┐
-│                Kitty Confluence Cockpit (Scale-Aware GPU Multiplexing)                │
-├───────────────────────────────┬───────────────────────────────┬───────────────────────┤
-│ 🟣 anchor (Anchor)            │ 🟢 compute-node (Worker)      │ 🔴 handheld-node      │
-│ - Injected ENV:               │ - Injected ENV:               │ - Injected ENV:       │
-│   KNOT_NODE_ID=anchor         │   KNOT_NODE_ID=compute-node   │   KNOT_NODE_ID=...    │
-│   KNOT_COUNCIL_RUN_ID=run_... │   KNOT_COUNCIL_RUN_ID=run_... │   ...                 │
-│                               │                               │                       │
-│ - agy Interactive TUI         │ - agy Interactive TUI         │ - agy Interactive TUI │
-│   (Zero-token standby)        │   (Zero-token standby)        │   (Zero-token standby)│
-│   > [Type to steer agent...]  │   > [Type to steer agent...]  │   > [Type to steer...]│
-└───────────────────────────────┴───────────────────────────────┴───────────────────────┘
-                                                   │
-                   Operator types steering prompt into e.g. @[anchor]:
-                          "Audit core runtime and verify tests"
-                                                   │
-                                                   ▼
-┌───────────────────────────────────────────────────────────────────────────────────────┐
-│                  Antigravity Hook Activation (PreInvocation Hook)                     │
-│  - council_hook.py reads KNOT_COUNCIL_RUN_ID from environment                         │
-│  - Evaluates invocationNum == 1 (Turn 1 only)                                         │
-│  - Outputs injectSteps with ephemeralMessage:                                         │
-│      • Node Identity (@[anchor] - Anchor / Coordinator)                               │
-│      • Active Mesh Peers (dynamically resolved from active swarm manifests)           │
-│      • Council Registry (knot://mesh/council/run_...)                                 │
-│      • Autonomous coordination protocol (knot council reply / knot council status)    │
-│  - Model executes turn WITH full mesh awareness!                                      │
-└──────────────────────────────────────────────────┬────────────────────────────────────┘
-                                                   │
-                                Autonomous Mesh Coordination
-                         (knot council reply & knot council status)
-                                                   │
-                                                   ▼
-                      ┌──────────────────────────────────────────────────┐
-                      │    Knot Mesh DB / Knot Hub REST API (:4242)      │
-                      │    (or GitHub Discussions if --db ghd)           │
-                      └──────────────────────────────────────────────────┘
-```
-
-### Out-of-Band Resilience Model
-Swarm Council operates independently of Knot's Blackboard Hub and Linda Tuplespace daemons. During deep system audits, kernel updates, network reassignments, or service restarts, agents continue collaborating out-of-band via GitHub Discussions GraphQL or the dedicated Mesh DB subsystem.
-
-### Dual Registry Architecture
-- **GitHub Discussions (`--db ghd`)**: Public or team-visible coordination thread with machine-parseable HTML comments (`<!-- KNOT-NODE: <id> | STATUS: <status> -->`).
-- **Mesh Database (`--db mesh`)**: High-performance local alternative backed by Knot Hub TLS REST endpoints (`/council/threads`, `/council/messages`) with automatic SQLite WAL fallback at `~/.config/knot/council.db`. Emits GitHub Discussions-compatible JSON payloads for 100% interoperability with downstream reconcilers.
-
-### Zero-Token Start & Arena Isolation
-- **Zero Startup Token Overhead**: In interactive mode (`knot council start --interactive`), every pane connects directly into the `agy` interactive TUI in standby mode. **Zero prompts are dispatched, zero LLM calls occur, and startup is instantaneous (< 1s)**.
-- **Antigravity `PreInvocation` Lifecycle Hook (`council_hook.py`)**:
-  - Gated by `KNOT_COUNCIL_RUN_ID` environment variable. When unset (normal coding), the hook exits in `< 2ms` returning `{"injectSteps": []}`, ensuring **zero contamination** outside council missions.
-  - Gated by `invocationNum == 1`. Injects the full node persona, peer roster, and coordination CLI commands strictly on Turn 1 of each steered node.
-  - On subsequent turns (`invocationNum > 1`), returns `{"injectSteps": []}`, eliminating repetitive prompt token waste.
-
----
-
-## 12. Linda Tuplespace Blackboard Lifecycle
+## 10. Linda Tuplespace Blackboard Lifecycle
 
 ### Linda Tuplespace Blackboard Hub (`core/hub/hub.py`, `core/hub/agent.py`)
 Coordination across headless nodes is mediated by an in-memory Linda tuplespace blackboard hosted by Knot Hub:
@@ -369,26 +296,21 @@ Coordination across headless nodes is mediated by an in-memory Linda tuplespace 
 
 ---
 
-## 13. Runtime Skills Architecture (`runtime/skills/`)
+## 11. Runtime Skills Architecture (`runtime/skills/`)
 
-Autonomous agent capabilities are fully decoupled from core bash orchestrators and relocated to the standardized `runtime/skills/` directory adhering to the open Agent Skills specification:
+Autonomous agent capabilities are decoupled from core bash orchestrators and consolidated into a single open Agent Skills entrypoint under `runtime/skills/`:
 
-- **Single-Source Directory Structure** (`runtime/skills/`, symlinked globally to `~/.gemini/config/skills/` by `knot sync --dev`):
-  - `runtime/skills/core-mesh/`: Core remote command execution, reachability checks, and dynamic node resolution.
-  - `runtime/skills/knot-swarm/`: Fleet-wide agent discovery, quota tracking, and zero-token SSH execution via the 4 canonical MCP tools.
-  - `runtime/skills/hardware-profiles/`: Dynamic node-role profiles (`anchor_architect`, `compute_worker`, `handheld_controller`).
-  - `runtime/skills/mesh-ops/`: Standardized mesh connectivity, SSH ControlMaster multiplexing, and cross-strand sync runbooks.
-  - `runtime/skills/swarm-council/`: Confluence cockpit coordination, multi-agent steering, and discussion thread reconciliations.
-  - `runtime/skills/swarm-orchestrator/`: Multi-node campaign coordination with the Conductor Invariant and native `/swarm` / `specialist-roles` delegation.
-  - `runtime/skills/goal-with-lease/`: Autonomous goal execution with leased delegation boundaries and PSL invariant checks.
-- **Skill Specification Format**:
-  - Each skill directory is anchored by `SKILL.md`, documenting instructions, input schemas, environmental prerequisites, and operational contracts.
-  - Do not duplicate `runtime/skills/*` into workspace `.agents/skills/*`; global symlinks are managed canonically by `knot sync --dev` / `knot update --dev`.
-  - Skills interact with the underlying mesh strictly via clean CLI entrypoints (`knot`, `knot council`) or REST APIs, preserving strict tier decoupling between A2A cognitive processes and D2D system plumbing.
+- **Single-Source Skill** ([`runtime/skills/knot-mesh/SKILL.md`](runtime/skills/knot-mesh/SKILL.md), symlinked globally to `~/.gemini/config/skills/knot-mesh` by `knot sync --dev` / `knot update --dev`):
+  - Zero-token CLI operations (`status`, `resolve`, `exec -P`, `socket`, `sync`, `update --dev`, `doctor`, `sleep`, `auth`, `quota`, `display`).
+  - The 4 canonical MCP tools (`knot_node_status`, `knot_quota_matrix`, `knot_exec_command`, `knot_swarm_topology`).
+  - Dynamic hardware role routing (`anchor`, `compute-node`, `handheld-node`) and native `/swarm` + `specialist-roles` + `knot task` delegation.
+- **Skill Hygiene**:
+  - Do not duplicate `runtime/skills/*` into workspace `.agents/skills/*`; global symlinks are managed canonically by `knot sync --dev` / `knot update --dev` (which also prunes dangling symlinks).
+  - Skills interact with the underlying mesh strictly via clean CLI entrypoints (`knot`) or REST APIs, preserving strict tier decoupling between A2A cognitive processes and D2D system plumbing.
 
 ---
 
-## 14. PSL Gold Standard Error Transparency Contracts & CI Verification
+## 12. PSL Gold Standard Error Transparency Contracts & CI Verification
 
 System reliability and observability across Knot Mesh are governed by the Product Systems Language (PSL) Gold Standard:
 

@@ -10,7 +10,6 @@ This document provides a comprehensive command-line reference for both `knot` (d
 - [Error Handling & Diagnostic Observability (PSL Gold Standard)](#error-handling--diagnostic-observability-psl-gold-standard)
 - [1. Core Mesh Administration Commands](#1-core-mesh-administration-commands)
   - [knot status](#knot-status)
-  - [knot ledger](#knot-ledger)
   - [knot doctor](#knot-doctor)
   - [knot sync](#knot-sync)
   - [knot update](#knot-update)
@@ -31,7 +30,6 @@ This document provides a comprehensive command-line reference for both `knot` (d
   - [knot topology](#knot-topology)
   - [knot sleep](#knot-sleep)
 - [3. Tier 2: A2A Cognitive Swarm Layer Commands](#3-tier-2-a2a-cognitive-swarm-layer-commands)
-  - [knot council](#knot-council)
   - [knot swarm](#knot-swarm)
   - [knot mcp](#knot-mcp)
   - [knot color](#knot-color)
@@ -40,10 +38,8 @@ This document provides a comprehensive command-line reference for both `knot` (d
   - [knot hub](#knot-hub)
   - [knot agent](#knot-agent)
   - [knot task](#knot-task)
-  - [knot project](#knot-project)
   - [knot worktree](#knot-worktree)
-- [4. Handheld & Graphical Cockpit Commands](#4-handheld--graphical-cockpit-commands)
-  - [knot kafe](#knot-kafe)
+- [4. Standalone Companion Apps](#4-standalone-companion-apps)
   - [jimha (Standalone Game & Mesh Launch)](#jimha-standalone-game--mesh-launch)
 - [5. `knot-installer` — Onboarding & Lifecycle CLI](#5-knot-installer--onboarding--lifecycle-cli)
   - [knot-installer init](#knot-installer-init)
@@ -104,19 +100,6 @@ knot
 
 ---
 
-### `knot ledger`
-Generates a deterministic, machine-readable cluster health and telemetry ledger via `core/modules/telemetry.sh`.
-
-```bash
-knot ledger [generate] [--json] [--swarm <swarm_id>]
-```
-
-- **Options**:
-  - `--json`: Emit structured JSON telemetry suitable for automated audits and dashboards.
-  - `--swarm <swarm_id>`: Explicit swarm profile to inspect.
-
----
-
 ### `knot doctor`
 Comprehensive multi-tier health diagnosis covering systemd units, network interfaces, SSH keys, Wayland portals, and KVM configurations.
 
@@ -152,8 +135,7 @@ knot sync --dev <node_id>          # Dev mode: auto-heal dev environment on a sp
   - `--dev`: Development synchronization mode. Auto-heals local/remote development drift:
     - Sets `~/.config/knot/install_type` marker to `dev`.
     - Restores binary symlinks (`~/.local/bin/knot`, `knot-installer`) to active Git worktrees.
-    - Symlinks global Antigravity skill (`~/.gemini/config/skills/swarm-council`).
-    - Configures global Antigravity lifecycle hooks (`~/.gemini/config/hooks.json`).
+    - Symlinks the consolidated global Antigravity skill (`~/.gemini/config/skills/knot-mesh`) and prunes dangling `runtime/skills/*` symlinks.
     - Auto-heals Antigravity settings (`useAiCredits: false`, `useG1Credits: false`, dark theme).
   - `--force-prod`: Override development lockout to execute production sync on a Git development node.
   - `--force-dev`: Override production lockout to execute development sync on a packaged/standalone node.
@@ -373,23 +355,19 @@ knot clip set <text...>            # Set local Wayland/Klipper clipboard and syn
 ---
 
 ### `knot display`
-Controls dynamic Wayland virtual display extension, managed application launching, and fleet screen captures across the physical mesh.
+Controls dynamic Wayland virtual display extension across the physical mesh.
 
 ```bash
 knot display status [<node_id>]       # Inspect local host/client engines & peer virtual monitor readiness
 knot display extend <node_id>         # Spawn headless Wayland screen on Anchor & stream fullscreen to target
 knot display stop [<node_id>]         # Terminate virtual display stream and cleanly close remote viewer
 knot display vmon <status|start|stop> # Direct virtual monitor management
-knot display launch <node_id> <preset|cmd> [--dry-run] [args...] # Launch managed app/HUD on target Wayland screen
-knot display capture-fleet [--node <node_id|--all>] [--output-dir <path>] [--format png|base64] [--json]
 ```
 
 - **Subcommands**:
   - `knot display extend <node_id>`: Initiates zero-touch virtual display extension to `<node_id>`. Automatically ensures valid host TLS certificates (`~/.local/share/krdpserver/krdp.crt`), pre-seeds FreeRDP trusted certificates across dynamic port ranges `5900..5920` on the target strand over SSH, verifies firewall rules, and dispatches the DBus stream request.
   - `knot display stop [<node_id>]`: Stops the virtual monitor stream via DBus and issues an authenticated SSH process cleanup (`pkill -f 'krdc.*rdp://'`) to cleanly close the remote viewer window on the strand without leaving dangling windows. If `<node_id>` is omitted, stops all active streams.
   - `knot display status [<node_id>]`: Probes local engine packages (`krdpserver`, `krdc`), queries KDE Connect DBus for paired peers, and displays virtual monitor availability, active stream status, and diagnostic error states.
-  - `knot display launch <node_id> <preset|cmd>`: Launches a GUI app or compact telemetry HUD cleanly on a target node's Wayland display without error-swallowing `nohup` redirections.
-  - `knot display capture-fleet`: Captures headless Wayland screenshots from one or all online nodes for monitoring.
 - **Key Architectural Features**:
   - **Zero-Touch Dynamic FreeRDP Pre-Trust**: Automatically bypasses FreeRDP 3's per-port certificate store verification by provisioning symlinks for ports `5900..5920` on the remote strand, preventing recurrent certificate warning dialogs.
   - **Zero-Prompt Fullscreen Streaming**: Automatically enforces `ShowPreferencesForNewConnections=false` and `FullscreenOnConnect=true` in `~/.config/krdcrc` so remote viewers immediately take over the screen.
@@ -425,72 +403,13 @@ knot sleep allow                   # Re-enable natural sleep policies
 
 ## 3. Tier 2: A2A Cognitive Swarm Layer Commands
 
-### `knot council`
-Out-of-band multi-agent coordination protocol using GitHub Discussions, Mesh DB, and scale-aware Kitty Confluence multiplexing.
-
-```bash
-knot council <start|resume|status|reply|steer|list|attach|reconcile|copy|clean|kill> [options]
-```
-
-#### `knot council start`
-Launches an autonomous council mission or zero-token interactive multi-node cockpit.
-
-```bash
-# Autonomous Mission
-knot council start [--mode <mode>] [--db <ghd|mesh>] [--tiling <layout>] [--pack <pack>] [--prompt <text>]
-
-# Zero-Token Interactive Cockpit (<1s startup, 0 prompt tokens consumed)
-knot council start --interactive [--tiling <layout>] [--project <name>] [--nodes <list>]
-```
-
-#### `knot council resume`
-Re-opens the Kitty Confluence cockpit and re-attaches all swarm nodes to active conversations using `agy -c`.
-
-```bash
-knot council resume [run_id]
-```
-
-#### `knot council steer`
-Injects steering prompts live into a target node's active Kitty Confluence pane via Kitty remote socket (`/tmp/kitty-council-<run_id>.sock`).
-
-```bash
-knot council steer <node> "<prompt>" [run_id]
-```
-
-#### `knot council status`
-Inspects real-time milestone progress, node check-ins, and peer updates for a mission.
-
-```bash
-knot council status [run_id]
-```
-
-#### `knot council reply`
-Posts status checkpoints, alerts, or final reports to the mission registry.
-
-```bash
-knot council reply <run_id> [--node <id>] [--status <25%|50%|75%|ALERT|FINAL|PROGRESS>] [--body "<text>"]
-```
-
-#### `knot council board`
-Launches the live zero-token Swarm Council Message Board terminal viewer, streaming active mission threads and peer check-ins in real time.
-
-```bash
-knot council board                 # Auto-detect terminal width and render live viewer
-knot council board --compact       # Force handheld compact view (Steam Deck / ROG Ally <= 80 cols)
-knot council board --wide          # Force wide split-pane view (> 100 cols)
-knot council board --render-once   # Render a single snapshot of the message board and exit
-```
-
----
-
 ### `knot swarm`
-Manages active swarm profiles, wave gates, and Antigravity multi-agent cluster operations.
+Manages active swarm profiles and Antigravity multi-agent cluster operations.
 
 ```bash
 knot swarm status                                   # Show Antigravity swarm status & configured nodes
 knot swarm switch <swarm_id>                        # Switch active swarm profile (alias: use; e.g. home, office)
 knot swarm auth [options]                           # Delegates directly to `knot auth` (cmd_auth)
-knot swarm wave <wave_id> [--with-ladder] [--dry-run] # Close/advance a wave with optional PSL verification stage
 ```
 
 ---
@@ -609,16 +528,6 @@ knot task wait <task_id>           # Follow task execution until completion
 
 ---
 
-### `knot project`
-Manages native Antigravity multi-folder project registrations.
-
-```bash
-knot project list                  # List registered projects
-knot project get <project_id>      # Inspect project metadata
-```
-
----
-
 ### `knot worktree`
 Manages cross-node Git worktrees without duplicate clones, preserving storage, eliminating fetch contention, and orchestrating parallel landing rebase arbiters.
 
@@ -633,20 +542,7 @@ knot worktree rebase-mesh          # Rebase and land branches across mesh worktr
 
 ---
 
-## 4. Handheld & Graphical Cockpit Commands
-
-### `knot kafe`
-Knot Kafe (Tauri v2 + React web cockpit) has been quarantined under `labs/kafe/` to preserve a lean headless core runtime. Invoking `knot kafe` prints a quarantine notice and instructions for standalone local development.
-
-```bash
-knot kafe [dev|web|desktop]        # Print quarantine advisory and local run instructions
-```
-
-For active UI development and local testing, refer to [`labs/kafe/README.md`](../labs/kafe/README.md):
-- **Web Frontend**: `pnpm --dir labs/kafe/web dev`
-- **Tauri Desktop**: `cd labs/kafe/src-tauri && cargo tauri dev`
-
----
+## 4. Standalone Companion Apps
 
 ### `jimha` (Standalone Game & Mesh Launch)
 JimHa's Fullscreen Interactive Key Smash Game was born during an agentic pair programming session orchestrated across the Knot Mesh network. It is packaged as an independent standalone project for Arch Linux and Linux desktops at [kuasha420/jimha](https://github.com/kuasha420/jimha).

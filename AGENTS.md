@@ -93,7 +93,7 @@ All features, refactors, and issue resolutions follow the **Resolution Gradient*
 
 ---
 
-## 7. Leased Autonomy Contract (`/goal-with-lease`)
+## 7. Leased Autonomy Contract
 
 * Operate with maximum autonomous momentum within a leased delegation scope bounded by workstream, milestone, and invariant checks.
 * **Intervention Triggers**:

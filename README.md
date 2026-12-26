@@ -75,10 +75,9 @@ The foundational infrastructure plane managing physical machines, hardware netwo
 
 ### Tier 2: Agent-to-Agent (A2A) Cognitive Swarm Layer
 The autonomous multi-agent intelligence layer orchestrating distributed AI agent instances across the mesh:
-- **Linda Tuplespace & Blackboard Hub**: Distributed state coordination, artifact leasing, and task fanout via `knot-hub` and `knot-agent`.
+- **Linda Tuplespace & Blackboard Hub**: Distributed state coordination, atomic task leasing, and task fanout via `knot-hub` and `knot-agent`.
 - **Lean Stateless MCP Gateway**: Minimalist, zero-external-dependency Model Context Protocol server (`core/mcp/gateway.py`) exposing the 4 canonical mesh tools (`knot_node_status`, `knot_quota_matrix`, `knot_exec_command`, `knot_swarm_topology`).
-- **Swarm Council Plane**: Out-of-band collaborative deliberation across autonomous CLI agents with zero startup token overhead and Kitty confluence multiplexing (`knot council`).
-- **Antigravity Subscription & Multi-Tenant Sandboxing**: Local credential sandboxing (`knot auth`), zero network credential transmission, instantaneous atomic profile switching, dynamic quota-tier awareness for frontier Gemini 4 models (`Gemini Neon`, `Gemini Helium`), and live zero-token HUD visualizers (`knot quota live`, `knot council board`).
+- **Antigravity Subscription & Multi-Tenant Sandboxing**: Local credential sandboxing (`knot auth`), zero network credential transmission, instantaneous atomic profile switching, dynamic quota-tier awareness for frontier Gemini 4 models (`Gemini Neon`, `Gemini Helium`), and live zero-token HUD visualizer (`knot quota live`).
 
 ---
 
@@ -88,7 +87,7 @@ The autonomous multi-agent intelligence layer orchestrating distributed AI agent
    Move your mouse cursor fluidly across physical machines. Leverages Deskflow with a custom C `libportal` InputCapture shim tailored specifically for KWin Wayland session semantics.
 
 2. **🤖 Zero-Prompt Antigravity Multi-Agent Orchestration**  
-   Built-in Model Context Protocol (MCP) server (`core/mcp/gateway.py`) with 4 canonical tools, native Antigravity `/swarm` + `specialist-roles` delegation (Agyis Harness v2), and pre-approved single-source skills in `runtime/skills/` (`core-mesh`, `knot-swarm`, `hardware-profiles`, `mesh-ops`, `swarm-council`, `swarm-orchestrator`, `goal-with-lease`) grant agents headless mesh execution and coordinated task orchestration across nodes without human prompts.
+   Built-in Model Context Protocol (MCP) server (`core/mcp/gateway.py`) with 4 canonical tools, native Antigravity `/swarm` + `specialist-roles` delegation (Agyis Harness v2), and the consolidated single-source skill [`runtime/skills/knot-mesh/SKILL.md`](runtime/skills/knot-mesh/SKILL.md) grant agents headless mesh execution and coordinated task orchestration across nodes without human prompts.
 
 3. **💡 Ambient Spatial Awareness & Wayland LayerShell Strips**  
    Subtle, low-opacity PyQt6 Wayland LayerShell edge indicators (`knot-stripd`) glow softly along physical display boundaries, flashing dynamic visual cues when the cursor traverses between machines.
@@ -111,9 +110,7 @@ For complete configuration, operational manuals, and architecture deep dives:
 - 🚀 **[Getting Started Guide](docs/GETTING_STARTED.md)**: Zero-to-mesh walkthrough, Anchor setup, and token invite pairing.
 - 🏛️ **[System Architecture](ARCHITECTURE.md)**: Comprehensive reference for two-tier layering, C InputCapture shim, 3-tier resolver, autounlock flows, and tuplespaces.
 - 📖 **[CLI Reference Manual](docs/CLI_REFERENCE.md)**: Complete command reference for `knot` and `knot-installer`.
-- 🌐 **[Swarm Operations & Roaming](docs/SWARM_OPERATIONS.md)**: Multi-tenant profiles, hardware fencing, and fleet orchestration.
 - 🛡️ **[Firewall & Ports](docs/FIREWALL.md)**: Subnet-scoped port requirements (4242, 24800, 5353, 1714–1764) and UFW/firewalld rules.
-- 🗺️ **[Vision & Roadmap](docs/ROADMAP.md)**: Milestones, completed issues (#54, #43, #41, #55, PSL Rules 1 & 2), and future horizons.
 
 ---
 

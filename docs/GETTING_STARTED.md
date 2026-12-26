@@ -105,7 +105,7 @@ knot-installer init --name "Home Studio" --id "home"
 2. **Wayland Display Probing**: Queries `kscreen-doctor` to capture screen resolutions, refresh rates, scale factors, and display geometry.
 3. **Swarm Profile Creation**: Writes `/etc/knot/swarms.d/home.conf` and `~/.config/knot/swarms/home/swarm.conf` with active Wi-Fi SSID, Gateway MAC fence, and subnet CIDR.
 4. **Automated Firewall Configuration**: Opens required mesh ports (4242, 24800, 5353, 1714–1764) in UFW or firewalld scoped strictly to your local subnet.
-5. **Antigravity Synchronization**: Syncs MCP tool schemas to `~/.gemini/config/mcp_config.json` and links single-source operational skills from `runtime/skills/` (`core-mesh`, `knot-swarm`, `hardware-profiles`, `mesh-ops`, `swarm-council`, `swarm-orchestrator`, `goal-with-lease`).
+5. **Antigravity Synchronization**: Syncs MCP tool schemas to `~/.gemini/config/mcp_config.json` and links the consolidated single-source operational skill from [`runtime/skills/knot-mesh/SKILL.md`](../runtime/skills/knot-mesh/SKILL.md).
 6. **Service Launch**: Starts `knot-hub.service`, `knot-deskflow.service`, and `knot-guard.service`.
 
 ---
@@ -246,5 +246,4 @@ knot display stop <node_id>
 ## Next Steps
 
 - Explore [CLI Reference Manual](CLI_REFERENCE.md) for full syntax and options.
-- Read [Swarm Operations & Roaming Guide](SWARM_OPERATIONS.md) to configure multiple swarms (e.g. `office` vs `home`).
 - Consult [Firewall & Network Configuration](FIREWALL.md) for network port details.
