@@ -1,7 +1,18 @@
 """SQLite schema initialization and idempotent column migrations for Knot Hub."""
 
 import sqlite3
+import sys
+import time
 from typing import Callable
+
+from core.hub.models import DEFAULT_SWARM_MODEL
+
+RETIRED_MODEL_PATTERNS: tuple[str, ...] = (
+    "gemini-2.%",
+    "gemini-3.%",
+    "claude-sonnet-4-6",
+    "claude-opus-4-6%",
+)
 
 
 def _create_core_tables(conn: sqlite3.Connection) -> None:
@@ -216,6 +227,54 @@ def _run_column_migrations(conn: sqlite3.Connection) -> None:
     _migrate_table_columns(conn, "conversations", {"selected_model": "TEXT DEFAULT ''"})
 
 
+def _migrate_retired_models(conn: sqlite3.Connection) -> int:
+    """Idempotently migrate persisted retired pre-Gemini 4 model IDs to DEFAULT_SWARM_MODEL."""
+    target = DEFAULT_SWARM_MODEL
+    now = int(time.time())
+    like_clause = " OR ".join("LOWER({col}) LIKE ?" for _ in RETIRED_MODEL_PATTERNS)
+    patterns = tuple(p.lower() for p in RETIRED_MODEL_PATTERNS)
+    migrated: dict[str, int] = {}
+
+    cur = conn.execute(
+        f"UPDATE settings SET value = ?, updated_at = ? "
+        f"WHERE key = 'default_swarm_model' AND ({like_clause.format(col='value')})",
+        (target, now, *patterns),
+    )
+    if cur.rowcount > 0:
+        migrated["settings"] = cur.rowcount
+
+    for table, col in (
+        ("node_models", "model"),
+        ("conversations", "selected_model"),
+        ("conversation_node_models", "model"),
+    ):
+        cur = conn.execute(
+            f"UPDATE {table} SET {col} = ?, updated_at = ? "
+            f"WHERE {like_clause.format(col=col)}",
+            (target, now, *patterns),
+        )
+        if cur.rowcount > 0:
+            migrated[table] = cur.rowcount
+
+    nodes_cols = {row[1] for row in conn.execute("PRAGMA table_info(nodes)").fetchall()}
+    if "selected_model" in nodes_cols:
+        cur = conn.execute(
+            f"UPDATE nodes SET selected_model = ? WHERE {like_clause.format(col='selected_model')}",
+            (target, *patterns),
+        )
+        if cur.rowcount > 0:
+            migrated["nodes"] = cur.rowcount
+
+    total = sum(migrated.values())
+    if total > 0:
+        summary = ", ".join(f"{tbl}={cnt}" for tbl, cnt in migrated.items())
+        sys.stderr.write(
+            f"Notice: [hub-db] Migrated {total} retired pre-Gemini 4 model row(s) "
+            f"to '{target}' ({summary})\n"
+        )
+    return total
+
+
 def init_schema(db_path: str, sync_projects_fn: Callable[[sqlite3.Connection], None]) -> None:
     """Create all Hub tables, run idempotent column migrations, and sync native projects."""
     conn = sqlite3.connect(db_path)
@@ -226,6 +285,7 @@ def init_schema(db_path: str, sync_projects_fn: Callable[[sqlite3.Connection], N
             _create_workspace_tables(conn)
             _create_coordination_tables(conn)
             _run_column_migrations(conn)
+            _migrate_retired_models(conn)
             sync_projects_fn(conn)
     finally:
         conn.close()
