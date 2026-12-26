@@ -480,7 +480,7 @@ except Exception as e:
   return 0
 }
 
-# Prune dangling symlinks in skills_dir whose targets pointed into runtime/skills/
+# Prune symlinks in skills_dir pointing into runtime/skills/ that are dangling or lack SKILL.md
 swarm_sync_prune_stale_skills() {
   local skills_dir="$1"
   local repo_root="${2:-$KNOT_ROOT}"
@@ -489,7 +489,7 @@ swarm_sync_prune_stale_skills() {
   local link=""
   for link in "$skills_dir"/*; do
     [ -L "$link" ] || continue
-    if [ ! -e "$link" ]; then
+    if [ ! -f "$link/SKILL.md" ]; then
       local link_target=""
       link_target="$(readlink "$link")"
       case "$link_target" in
@@ -554,7 +554,7 @@ swarm_sync_dev_heal_local() {
   mkdir -p "$home/.gemini/config/skills"
   if [ -d "$knot_root/runtime/skills" ]; then
     for s in "$knot_root/runtime/skills"/*; do
-      [ -d "$s" ] || continue
+      [ -f "$s/SKILL.md" ] || continue
       s_name="$(basename "$s")"
       ln -sfn "$s" "$home/.gemini/config/skills/$s_name"
     done
@@ -640,7 +640,7 @@ swarm_sync_dev_heal_remote() {
 
     if [ -d "$DEV_DIR/runtime/skills" ]; then
       for s in "$DEV_DIR/runtime/skills"/*; do
-        [ -d "$s" ] || continue
+        [ -f "$s/SKILL.md" ] || continue
         s_name="$(basename "$s")"
         ln -sfn "$s" "$HOME/.gemini/config/skills/$s_name"
       done
@@ -648,7 +648,7 @@ swarm_sync_dev_heal_remote() {
 
     for link in "$HOME/.gemini/config/skills"/*; do
       [ -L "$link" ] || continue
-      if [ ! -e "$link" ]; then
+      if [ ! -f "$link/SKILL.md" ]; then
         link_target="$(readlink "$link")"
         case "$link_target" in
           "$DEV_DIR/runtime/skills/"*|*"/runtime/skills/"*)

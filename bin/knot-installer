@@ -341,7 +341,7 @@ TOPO_EOF
     mkdir -p "$gemini_skills"
     if [ -d "$KNOT_ROOT/runtime/skills" ]; then
       for s in "$KNOT_ROOT/runtime/skills"/*; do
-        [ -d "$s" ] || continue
+        [ -f "$s/SKILL.md" ] || continue
         local s_name
         s_name="$(basename "$s")"
         ln -sfn "$s" "$gemini_skills/$s_name"
@@ -813,7 +813,7 @@ JOIN_HELP
     mkdir -p "$gemini_skills"
     if [ -d "$KNOT_ROOT/runtime/skills" ]; then
       for s in "$KNOT_ROOT/runtime/skills"/*; do
-        [ -d "$s" ] || continue
+        [ -f "$s/SKILL.md" ] || continue
         local s_name
         s_name="$(basename "$s")"
         ln -sfn "$s" "$gemini_skills/$s_name"

@@ -1670,11 +1670,11 @@ cmd_update_dev() {
       ln -sf "$b" "$user_home/.local/bin/$(basename "$b")"
     done
 
-    # Heal global Antigravity skills symlinks and prune dangling retired links
+    # Heal global Antigravity skills symlinks and prune dangling/ghost retired links
     if [ -d "$KNOT_ROOT/runtime/skills" ]; then
       mkdir -p "$user_home/.gemini/config/skills"
       for s in "$KNOT_ROOT/runtime/skills"/*; do
-        [ -d "$s" ] || continue
+        [ -f "$s/SKILL.md" ] || continue
         s_name="$(basename "$s")"
         ln -sfn "$s" "$user_home/.gemini/config/skills/$s_name"
       done
@@ -1774,7 +1774,7 @@ cmd_update_dev() {
       if [ -d "$DEV_DIR/runtime/skills" ]; then
         mkdir -p "$HOME/.gemini/config/skills"
         for s in "$DEV_DIR/runtime/skills"/*; do
-          [ -d "$s" ] || continue
+          [ -f "$s/SKILL.md" ] || continue
           s_name="$(basename "$s")"
           ln -sfn "$s" "$HOME/.gemini/config/skills/$s_name"
         done
@@ -1782,7 +1782,7 @@ cmd_update_dev() {
       if [ -d "$HOME/.gemini/config/skills" ]; then
         for link in "$HOME/.gemini/config/skills"/*; do
           [ -L "$link" ] || continue
-          if [ ! -e "$link" ]; then
+          if [ ! -f "$link/SKILL.md" ]; then
             link_target="$(readlink "$link")"
             case "$link_target" in
               "$DEV_DIR/runtime/skills/"*|*"/runtime/skills/"*)

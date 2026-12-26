@@ -13,7 +13,7 @@ mkdir -p "$HOME/.config/knot" "$HOME/.local/bin"
 source "$KNOT_ROOT/core/lib.sh"
 source "$KNOT_ROOT/core/modules/swarm_sync.sh"
 
-echo "=== [1/3] Install Type Detection & Bidirectional Safety Lockout ==="
+echo "=== [1/4] Install Type Detection & Bidirectional Safety Lockout ==="
 echo "dev" > "$HOME/.config/knot/install_type"
 [ "$(knot_detect_install_type "$TMP_DIR/dummy")" = "dev" ]
 ! knot_enforce_lockout "prod" "knot sync" 0
@@ -32,7 +32,7 @@ mkdir -p "$TMP_DIR/fake_repo/.git" "$TMP_DIR/fake_rel/bin"
 [ "$(knot_detect_install_type "$TMP_DIR/fake_rel")" = "prod" ]
 echo "  -> Install type detection & bidirectional lockout: OK"
 
-echo "=== [2/3] Dev Drift Healing, Single knot-mesh Skill & Stale Symlink Pruning ==="
+echo "=== [2/4] Dev Drift Healing, Single knot-mesh Skill & Stale Symlink Pruning ==="
 MOCK_ROOT="$TMP_DIR/mock_root"
 mkdir -p "$MOCK_ROOT/bin" "$MOCK_ROOT/runtime/skills/knot-mesh"
 touch "$MOCK_ROOT/bin/knot" "$MOCK_ROOT/bin/knot-installer"
@@ -66,7 +66,22 @@ grep -q '"useAiCredits": false' "$HOME/.gemini/config/config.json"
 grep -q '"themeMode": "THEME_MODE_DARK"' "$HOME/.gemini/config/config.json"
 echo "  -> Dev heal, knot-mesh symlink, stale symlink pruning & council-only hooks removal: OK"
 
-echo "=== [3/3] Mixed hooks.json Preserves User Hooks While Stripping Legacy council_hook ==="
+echo "=== [3/4] Ghost __pycache__-Only Skill Directories Are Ignored & Pruned ==="
+mkdir -p "$MOCK_ROOT/runtime/skills/ghost-skill/scripts/__pycache__"
+touch "$MOCK_ROOT/runtime/skills/ghost-skill/scripts/__pycache__/stale.cpython-314.pyc"
+mkdir -p "$MOCK_ROOT/runtime/skills/ghost-prelinked/scripts/__pycache__"
+touch "$MOCK_ROOT/runtime/skills/ghost-prelinked/scripts/__pycache__/stale.cpython-314.pyc"
+ln -s "$MOCK_ROOT/runtime/skills/ghost-prelinked" "$SKILLS_DIR/ghost-prelinked"
+
+KNOT_ROOT="$MOCK_ROOT" swarm_sync_dev_heal_local >/dev/null
+
+[ -L "$SKILLS_DIR/knot-mesh" ]
+[ ! -e "$SKILLS_DIR/ghost-skill" ] && [ ! -L "$SKILLS_DIR/ghost-skill" ]
+[ ! -e "$SKILLS_DIR/ghost-prelinked" ] && [ ! -L "$SKILLS_DIR/ghost-prelinked" ]
+[ -L "$SKILLS_DIR/user-custom-skill" ]
+echo "  -> Ghost __pycache__-only skill dirs ignored & pre-existing symlinks pruned: OK"
+
+echo "=== [4/4] Mixed hooks.json Preserves User Hooks While Stripping Legacy council_hook ==="
 cat << 'EOF' > "$HOME/.gemini/config/hooks.json"
 {
   "swarm-council-coordinator": {"PreInvocation": [{"command": "python3 council_hook.py"}]},
