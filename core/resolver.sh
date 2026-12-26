@@ -150,8 +150,8 @@ is_host_alive() {
     return 1
   fi
 
-  # 3. Address resolution fallback: probe mesh ports (24800 Deskflow, 4242 Hub)
-  if is_port_open "$ip" 24800 || is_port_open "$ip" 4242; then
+  # 3. Address resolution fallback: probe Deskflow port (24800)
+  if is_port_open "$ip" 24800; then
     return 0
   fi
 

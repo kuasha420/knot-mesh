@@ -122,26 +122,9 @@ shutdown_is_local_anchor() {
 shutdown_stop_local_services() {
   knot_log_info "Gracefully stopping local Knot services on $(knot_detect_hostname)..."
 
-  # 1. Stop Knot Worker Agent
-  if systemctl --user is-active --quiet knot-agent.service; then
-    knot_log_info "Stopping knot-agent.service (releasing active tasks)..."
-    local stop_err=""
-    if ! stop_err="$(systemctl --user stop knot-agent.service 2>&1)"; then
-      knot_log_warn "Notice: failed to stop knot-agent.service: $stop_err"
-    fi
-  fi
-
-  # 2. Stop Deskflow KVM if running
+  # Stop Deskflow KVM if running
   if systemctl --user is-active --quiet knot-deskflow.service; then
     systemctl --user stop knot-deskflow.service || knot_log_warn "Failed to stop knot-deskflow.service"
-  fi
-
-  # 3. If this host is Anchor, gracefully stop Hub and persistence databases
-  if shutdown_is_local_anchor; then
-    if systemctl --user is-active --quiet knot-hub.service; then
-      knot_log_info "Stopping knot-hub.service..."
-      systemctl --user stop knot-hub.service || knot_log_warn "Failed to stop knot-hub.service"
-    fi
   fi
 
   sync
@@ -150,16 +133,7 @@ shutdown_stop_local_services() {
 
 shutdown_resume_local_services() {
   knot_log_info "Resuming local Knot services on $(knot_detect_hostname)..."
-  if shutdown_is_local_anchor; then
-    local start_err=""
-    if ! start_err="$(systemctl --user start knot-hub.service 2>&1)"; then
-      knot_log_warn "Notice: failed to start knot-hub.service: $start_err"
-    fi
-  fi
   local start_err=""
-  if ! start_err="$(systemctl --user start knot-agent.service 2>&1)"; then
-    knot_log_warn "Notice: failed to start knot-agent.service: $start_err"
-  fi
   if ! start_err="$(systemctl --user start knot-deskflow.service 2>&1)"; then
     knot_log_warn "Notice: failed to start knot-deskflow.service: $start_err"
   fi
