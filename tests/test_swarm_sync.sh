@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Knot Mesh - Swarm Sync Suite (Push/Pull Deletion Parity, Mirrors, Terminfo, Multi-Strand, Dev TLS)
-# Hermetic: mocks ssh, rsync, curl, systemctl, avahi-resolve, getent, nmap, nc, ping.
+# Knot Mesh - Swarm Sync Suite (Push/Pull Deletion Parity, Mirrors, Terminfo, Multi-Strand, Dev TLS, Fleet Bridge)
+# Hermetic: mocks ssh, rsync, systemctl, avahi-resolve, getent, nmap, nc, ping.
 
 KNOT_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 TMP_DIR="$(mktemp -d)"
@@ -21,7 +21,6 @@ SWARM_ID="testswarm"
 SWARM_NAME="Test Swarm"
 ANCHOR_ID="desktop"
 ANCHOR_HOST="test-anchor"
-HUB_PORT=4242
 EOF
 cp "$HOME/.config/knot/swarms/testswarm/swarm.conf" "$HOME/.config/knot/swarms/testswarm.conf"
 cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/topology.json"
@@ -76,27 +75,6 @@ set -euo pipefail
 [ -x /usr/bin/rsync ] && exec /usr/bin/rsync "$@"
 EOF
 
-cat << 'EOF' > "$MOCK_BIN/curl"
-#!/usr/bin/env bash
-set -euo pipefail
-url="" out=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) out="$2"; shift 2 ;;
-    --cacert|--max-time|--connect-timeout) shift 2 ;;
-    -*) shift ;;
-    *) url="$1"; shift ;;
-  esac
-done
-if [[ "$url" =~ /topology ]]; then
-  printf '{"anchor":"desktop","screens":["desktop","laptop"]}\n' > "${out:-/dev/stdout}"; exit 0
-fi
-if [[ "$url" =~ /nodes ]]; then
-  printf '[{"id":"desktop","hostname":"test-anchor","role":"anchor","port":42069,"user":"anchoruser"},{"id":"laptop","hostname":"test-strand","role":"strand","port":22,"user":"stranduser"}]\n' > "${out:-/dev/stdout}"; exit 0
-fi
-exit 1
-EOF
-
 for stub in systemctl nmap nc socat; do printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 0\n' > "$MOCK_BIN/$stub"; done
 for stub in avahi-resolve getent sudo; do printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 1\n' > "$MOCK_BIN/$stub"; done
 printf '#!/usr/bin/env bash\nset -euo pipefail\necho "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.200 ms"\n' > "$MOCK_BIN/ping"
@@ -112,7 +90,7 @@ ssh_sync_client_config() { return 0; }
 
 SWARM_ARGS=("testswarm" "$HOME/.config/knot/swarms/testswarm/nodes" "$HOME/.config/knot/swarms/testswarm/topology.json" "$HOME/.config/knot/swarms/testswarm/swarm.conf")
 
-echo "=== [1/5] Push Deletion Parity: Rsync (--delete) & Streaming Tar Fallback ==="
+echo "=== [1/6] Push Deletion Parity: Rsync (--delete) & Streaming Tar Fallback ==="
 REMOTE_SWARM="$MOCK_REMOTE_HOME/.config/knot/swarms/testswarm"
 mkdir -p "$REMOTE_SWARM/nodes"
 
@@ -130,26 +108,32 @@ swarm_sync_anchor_push "laptop" "${SWARM_ARGS[@]}" >/dev/null
 [ ! -f "$REMOTE_SWARM/nodes/stale_b.json" ] && [ -f "$REMOTE_SWARM/nodes/laptop.json" ]
 echo "  -> Rsync & tar push deletion parity: OK"
 
-echo "=== [2/5] Pull Deletion Parity: Strand SSH Tar & Anchor Hub API Fallback ==="
+echo "=== [2/6] Pull Deletion Parity: Strand SSH Tar & Offline Local Cache Fallback ==="
 export HOME="$TMP_DIR/strand_home" MOCK_REMOTE_HOME="$TMP_DIR/home"
 STRAND_SWARM="$HOME/.config/knot/swarms/testswarm"
 mkdir -p "$HOME/.local/state/knot" "$STRAND_SWARM/nodes"
 echo "testswarm" > "$HOME/.local/state/knot/active_swarm"
 
-# Transport C: SSH tar pull
+# Transport C: SSH tar pull with deletion parity
 echo '{"id":"stale_c","role":"strand"}' > "$STRAND_SWARM/nodes/stale_c.json"
 MOCK_SSH_FAIL=0 swarm_sync_strand_pull >/dev/null
 [ ! -f "$STRAND_SWARM/nodes/stale_c.json" ] && [ -f "$STRAND_SWARM/nodes/desktop.json" ]
 
-# Transport D: Hub API fallback + zero ghost status
-echo '{"id":"stale_d","role":"strand"}' > "$STRAND_SWARM/nodes/stale_d.json"
-MOCK_SSH_FAIL=1 swarm_sync_strand_pull >/dev/null
-[ ! -f "$STRAND_SWARM/nodes/stale_d.json" ] && [ -f "$STRAND_SWARM/nodes/desktop.json" ]
+# Offline SSH fallback: uses existing local swarm profile cleanly without failing
+offline_out="$(MOCK_SSH_FAIL=1 swarm_sync_strand_pull 2>&1)"
+echo "$offline_out" | grep -q "utilizing existing local swarm profile"
+[ -f "$STRAND_SWARM/nodes/desktop.json" ]
 status_out="$("$KNOT_ROOT/bin/knot" status 2>&1)"
-! echo "$status_out" | grep -q "stale_d"
-echo "  -> SSH tar & Hub API pull deletion parity: OK"
+! echo "$status_out" | grep -q "stale_c"
 
-echo "=== [3/5] Mirrors, Terminfo & Compact JSON Manifest Discovery ==="
+# Offline SSH with no cached local profile fails cleanly with non-zero exit
+rm -f "$STRAND_SWARM/topology.json"
+nolocal_rc=0
+nolocal_out="$(MOCK_SSH_FAIL=1 swarm_sync_strand_pull 2>&1)" || nolocal_rc=$?
+[ "$nolocal_rc" -ne 0 ] && [ -n "$nolocal_out" ]
+echo "  -> SSH tar pull deletion parity & offline local cache fallback: OK"
+
+echo "=== [3/6] Mirrors, Terminfo & Compact JSON Manifest Discovery ==="
 export HOME="$TMP_DIR/home" MOCK_REMOTE_HOME="$TMP_DIR/remote_home"
 echo "Server = https://mirror.rackspace.com/archlinux/\$repo/os/\$arch" > "$TMP_DIR/mirrorlist"
 export KNOT_PACMAN_MIRRORLIST="$TMP_DIR/mirrorlist"
@@ -167,7 +151,7 @@ echo "$terminfo_out" | grep -q "Strand 'compact-strand'"
 rm -f "$HOME/.config/knot/swarms/testswarm/nodes/compact-strand.json"
 echo "  -> Mirrors, terminfo & compact manifest discovery: OK"
 
-echo "=== [4/5] Multi-Strand knot sync --all Iteration & Partial Failure Resilience ==="
+echo "=== [4/6] Multi-Strand knot sync --all Iteration & Partial Failure Resilience ==="
 export KNOT_NODE_ID="desktop" MOCK_SSH_FAIL=0 MOCK_ENABLE_RSYNC=0
 for s in strand-a strand-b strand-c; do
   printf '{"id":"%s","hostname":"%s-host","role":"strand","port":22,"user":"stranduser"}\n' "$s" "$s" > "$HOME/.config/knot/swarms/testswarm/nodes/${s}.json"
@@ -185,7 +169,7 @@ for s in laptop strand-a strand-b strand-c; do grep -qxF "$s" "$TMP_DIR/targets_
 rm -f "$HOME/.config/knot/swarms/testswarm/nodes"/strand-{a,b,c}.json
 echo "  -> Multi-strand --all iteration & partial failure exit code: OK"
 
-echo "=== [5/5] Dev-Strand Safe TLS Cert-Drift Repair (Worktree Untouched) ==="
+echo "=== [5/6] Dev-Strand Safe TLS Cert-Drift Repair (Worktree Untouched) ==="
 export MOCK_REMOTE_HOME="$TMP_DIR/dev_remote"
 DEV_WT="$MOCK_REMOTE_HOME/Dev/knot-mesh"
 mkdir -p "$HOME/.config/Deskflow/tls" "$MOCK_REMOTE_HOME/.config/knot" "$MOCK_REMOTE_HOME/.config/Deskflow/tls" "$DEV_WT/.git"
@@ -215,3 +199,93 @@ BAK_COUNT="$(ls -1 "$MOCK_REMOTE_HOME/.local/state/knot/deskflow.pem.drifted-"*.
 swarm_sync_anchor_push "dev-laptop" "${SWARM_ARGS[@]}" 0 0 >/dev/null
 [ "$(ls -1 "$MOCK_REMOTE_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)" -eq 1 ]
 echo "  -> Dev-strand TLS repair & worktree protection: OK"
+
+echo "=== [6/6] Agyis Fleet Manifest Bridge (swarm_sync_export_agyis_fleet & knot sync --fleet) ==="
+export HOME="$TMP_DIR/home"
+export KNOT_NODE_ID="desktop"
+FLEET_PATH="$HOME/.config/agyis/fleet.json"
+rm -rf "$HOME/.config/agyis"
+
+# 6a. --if-exists skips creation when fleet.json does not exist
+swarm_sync_export_agyis_fleet --if-exists
+[ ! -e "$FLEET_PATH" ]
+
+# 6b. Add a handheld node manifest and export via CLI 'knot sync --fleet'
+cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/steamdeck.json"
+{"id":"steamdeck","hostname":"steamdeck-handheld","role":"strand","arch":"x86_64","port":22,"user":"deck"}
+EOF
+"$KNOT_ROOT/bin/knot" sync --fleet >/dev/null
+[ -f "$FLEET_PATH" ]
+[ "$(stat -c '%a' "$FLEET_PATH")" = "600" ]
+
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+assert data["schema_version"] == 1
+assert data["anchor"] == "desktop"
+assert data["virtual_targets"] == []
+by_alias = {n["alias"]: n for n in data["nodes"]}
+assert set(by_alias) == {"desktop", "laptop", "steamdeck"}
+assert by_alias["desktop"]["role"] == "anchor" and by_alias["desktop"]["is_local"] is True
+assert by_alias["laptop"]["role"] == "worker" and by_alias["laptop"]["is_local"] is False
+assert by_alias["steamdeck"]["role"] == "handheld" and "x86_64" in by_alias["steamdeck"]["hardware_tags"]
+PYEOF
+
+# 6c. Non-destructive merge preserves virtual_targets, custom hardware_tags, repo_roots & enabled=false
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+p = sys.argv[1]
+data = json.load(open(p, encoding="utf-8"))
+data["virtual_targets"] = [
+    {"alias": "colab-h100", "kind": "colab", "accelerator": "H100"},
+    {"alias": "cloudrun-prod", "kind": "gcp", "region": "us-central1"},
+]
+for n in data["nodes"]:
+    if n["alias"] == "laptop":
+        n["hardware_tags"] = ["amd-ryzen", "rx-6600", "battery"]
+        n["repo_roots"] = ["~/Dev/knot-mesh", "~/Dev/agyis-harness"]
+        n["enabled"] = False
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+PYEOF
+
+"$KNOT_ROOT/bin/knot" fleet-sync >/dev/null
+[ "$(stat -c '%a' "$FLEET_PATH")" = "600" ]
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+assert len(data["virtual_targets"]) == 2
+assert [v["alias"] for v in data["virtual_targets"]] == ["colab-h100", "cloudrun-prod"]
+by_alias = {n["alias"]: n for n in data["nodes"]}
+assert by_alias["laptop"]["hardware_tags"] == ["amd-ryzen", "rx-6600", "battery"]
+assert by_alias["laptop"]["repo_roots"] == ["~/Dev/knot-mesh", "~/Dev/agyis-harness"]
+assert by_alias["laptop"]["enabled"] is False
+PYEOF
+
+# 6d. --rename migrates preserved node metadata & ssh_host; --prune removes offboarded node
+mv "$HOME/.config/knot/swarms/testswarm/nodes/laptop.json" "$HOME/.config/knot/swarms/testswarm/nodes/laptop-v2.json"
+sed -i 's/"id":"laptop"/"id":"laptop-v2"/' "$HOME/.config/knot/swarms/testswarm/nodes/laptop-v2.json"
+swarm_sync_export_agyis_fleet --if-exists --rename laptop laptop-v2 >/dev/null
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+by_alias = {n["alias"]: n for n in data["nodes"]}
+assert "laptop" not in by_alias and "laptop-v2" in by_alias
+assert by_alias["laptop-v2"]["ssh_host"] == "laptop-v2"
+assert by_alias["laptop-v2"]["hardware_tags"] == ["amd-ryzen", "rx-6600", "battery"]
+assert by_alias["laptop-v2"]["repo_roots"] == ["~/Dev/knot-mesh", "~/Dev/agyis-harness"]
+assert by_alias["laptop-v2"]["enabled"] is False
+assert len(data["virtual_targets"]) == 2
+PYEOF
+
+rm -f "$HOME/.config/knot/swarms/testswarm/nodes/laptop-v2.json"
+swarm_sync_export_agyis_fleet --if-exists --prune laptop-v2 >/dev/null
+[ "$(stat -c '%a' "$FLEET_PATH")" = "600" ]
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+by_alias = {n["alias"]: n for n in data["nodes"]}
+assert set(by_alias) == {"desktop", "steamdeck"}
+assert len(data["virtual_targets"]) == 2
+PYEOF
+echo "  -> Agyis fleet.json bridge (--if-exists, 0600, merge, --rename, --prune, CLI): OK"

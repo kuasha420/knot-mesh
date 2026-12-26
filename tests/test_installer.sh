@@ -40,9 +40,10 @@ mkdir -p "$PKG_DIR"
 )
 test -f "$PKG_DIR/usr/lib/knot-mesh/runtime/skills/knot-mesh/SKILL.md"
 test ! -d "$PKG_DIR/usr/lib/knot-mesh/labs"
-for bin_name in knot knot-installer knot-agent knot-hub knot-autounlock knot-stripd knot-vmon-keepalive; do
+for bin_name in knot knot-installer knot-autounlock knot-stripd knot-vmon-keepalive knot-vmon-patch-krdp; do
   test -L "$PKG_DIR/usr/bin/$bin_name"
 done
+test ! -e "$PKG_DIR/usr/lib/knot-mesh/bin/knot-vmon-missing"
 echo "  -> PKGBUILD metadata & package() output: OK"
 
 echo "=== [2/4] Bootstrap install.sh Isolated Symlink Verification ==="
@@ -58,7 +59,7 @@ test -L "$TEST_BIN_DIR/knot-installer" && test -x "$TEST_BIN_DIR/knot-installer"
 "$TEST_BIN_DIR/knot-installer" --version | grep -q "knot-mesh version"
 echo "  -> install.sh symlinks & execution: OK"
 
-echo "=== [3/4] knot-installer init (Anchor Profile, Manifest, Topology, Skill & MCP) ==="
+echo "=== [3/4] knot-installer init (Anchor Profile, Manifest, Topology & Skill) ==="
 export KNOT_TEST_MODE=1
 export HOME="$TMP_DIR/init_home"
 export KNOT_RUNTIME_DIR="$TMP_DIR/init_run"
@@ -79,8 +80,9 @@ grep -q '"display": null' "$SWARM_DIR/nodes/lab-anchor.json"
 grep -q '"anchor": "lab-anchor"' "$SWARM_DIR/topology.json"
 [ "$(cat "$HOME/.local/state/knot/active_swarm")" = "lab" ]
 test -d "$HOME/.gemini/config/skills/knot-mesh"
-grep -q '"knot"' "$HOME/.gemini/config/mcp_config.json"
-echo "  -> knot-installer init artifacts, skill symlink & MCP config: OK"
+test -f "$HOME/.gemini/config/skills/knot-mesh/SKILL.md"
+test ! -e "$HOME/.gemini/config/mcp_config.json"
+echo "  -> knot-installer init artifacts & skill symlink: OK"
 
 echo "=== [4/4] knot-installer uninstall (-y) ==="
 "$INSTALLER" uninstall -y >/dev/null

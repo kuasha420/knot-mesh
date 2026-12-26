@@ -43,7 +43,7 @@ bash "$BIN_KNOT" socket cleanup | grep -q "Pruned 1 OpenSSH ControlMaster socket
 echo "  -> Socket status & stale pruning: OK"
 
 echo "=== [3/4] knot exec -P Local Prefix Streaming & Exit Aggregation ==="
-export KNOT_ROOT KNOT_HUB_URL="https://127.0.0.1:4242" KNOT_NODE_ID="desktop"
+export KNOT_ROOT KNOT_NODE_ID="desktop"
 exec_out="$(bash "$BIN_KNOT" exec -P desktop "echo 'stream_line_1'; echo 'stream_line_2'")"
 echo "$exec_out" | grep -q "\[desktop\] stream_line_1"
 echo "$exec_out" | grep -q "\[desktop\] stream_line_2"

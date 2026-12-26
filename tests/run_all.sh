@@ -134,7 +134,7 @@ run_single_suite() {
   s_start="$(now_ms)"
   (
     cd "$KNOT_ROOT"
-    unset KNOT_NODE_ID KNOT_ACTIVE_SWARM KNOT_HUB_URL KNOT_RUN_ID KNOT_AUTH_PROFILE
+    unset KNOT_NODE_ID KNOT_ACTIVE_SWARM KNOT_RUN_ID
     HOME="$suite_home" \
     XDG_CONFIG_HOME="$suite_home/.config" \
     XDG_CACHE_HOME="$suite_home/.cache" \

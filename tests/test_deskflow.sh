@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Knot Mesh - Deskflow KVM Runner, Flock Lock Guard & TLS Cert-Drift Suite
-# Hermetic: mocks curl, getent, avahi-resolve, nmap, nc, ping, systemctl, qdbus6, gdbus, agy, sudo.
+# Knot Mesh - Deskflow KVM Runner, Flock Lock Guard & Pure-SSH TLS Cert-Drift Suite
+# Hermetic: mocks ssh, getent, avahi-resolve, nmap, nc, ping, systemctl, qdbus6, gdbus, sudo.
 
 export KNOT_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 TMP_DIR="$(mktemp -d)"
@@ -25,24 +25,33 @@ cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/laptop.json"
 EOF
 echo "testswarm" > "$HOME/.local/state/knot/active_swarm"
 
-# Fast hermetic mocks (prevents real DNS/network/systemd/LLM probes in doctor_check_local & resolver)
-cat << 'EOF' > "$MOCK_BIN/curl"
+# Fast hermetic mocks (prevents real DNS/network/systemd probes in doctor_check_local & resolver)
+cat << 'EOF' > "$MOCK_BIN/ssh"
 #!/usr/bin/env bash
 set -euo pipefail
-out=""
+cmd=""
+target=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    -o) out="$2"; shift 2 ;;
-    *) shift ;;
+    -o|-p|-i|-e) shift 2 ;;
+    -*) shift ;;
+    *) if [ -z "$target" ]; then target="$1"; shift; else cmd="$*"; break; fi ;;
   esac
 done
-[ "${MOCK_CURL_MODE:-fail}" = "fail" ] && { echo "curl: (7) Failed to connect" >&2; exit 7; }
-cp "$MOCK_CURL_SRC" "$out"
+if [[ "$cmd" == *"deskflow.pem"* ]]; then
+  if [ "${MOCK_SSH_MODE:-fail}" = "fail" ]; then
+    echo "ssh: connect to host ${target:-anchor}: Connection refused" >&2
+    exit 255
+  fi
+  cat "$MOCK_SSH_SRC"
+  exit 0
+fi
+echo "ok"
 EOF
 for stub in avahi-resolve getent sudo; do
   printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 1\n' > "$MOCK_BIN/$stub"
 done
-for stub in nmap nc ssh socat; do
+for stub in nmap nc socat; do
   printf '#!/usr/bin/env bash\nset -euo pipefail\necho "ok"\n' > "$MOCK_BIN/$stub"
 done
 printf '#!/usr/bin/env bash\nset -euo pipefail\necho "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.200 ms"\n' > "$MOCK_BIN/ping"
@@ -61,7 +70,6 @@ echo "  interface org.freedesktop.portal.RemoteDesktop {"
 echo "  interface org.freedesktop.portal.InputCapture {"
 EOF
 printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 0\n' > "$MOCK_BIN/qdbus6"
-printf '#!/usr/bin/env bash\nset -euo pipefail\n[ "${1:-}" = "--version" ] && echo "antigravity 1.0.0-mock"\n' > "$MOCK_BIN/agy"
 printf '#!/usr/bin/env bash\nset -euo pipefail\necho "deskflow-core invoked with: $*"\n' > "$MOCK_BIN/deskflow-core"
 chmod +x "$MOCK_BIN"/*
 ln -sf "$MOCK_BIN/qdbus6" "$MOCK_BIN/qdbus"
@@ -172,44 +180,44 @@ DRIFT_FP="$(deskflow_cert_sha256 "$DRIFT_PEM")"
 [ "$AUTH_FP" != "$DRIFT_FP" ]
 
 # 4a. Anchor generates 0600 cert & pins
-deskflow_sync_tls_trust 1 "$TLS_ROOT/anchor" "$TLS_ROOT/anchor/.config/Deskflow/tls" "test-anchor" "desktop" "4242"
+deskflow_sync_tls_trust 1 "$TLS_ROOT/anchor" "$TLS_ROOT/anchor/.config/Deskflow/tls" "test-anchor" "desktop"
 ANC_FP="$(deskflow_cert_sha256 "$TLS_ROOT/anchor/.config/Deskflow/tls/deskflow.pem")"
 [ "$(stat -c '%a' "$TLS_ROOT/anchor/.config/Deskflow/tls/deskflow.pem")" = "600" ]
 [ "$(cat "$TLS_ROOT/anchor/.config/Deskflow/tls/trusted-servers")" = "v2:sha256:${ANC_FP}" ]
 
-# 4b. Strand drift -> 0600 backup, authoritative replace, idempotent second run
+# 4b. Strand drift -> pure-SSH cert fetch, 0600 backup, authoritative replace, idempotent second run
 cp "$DRIFT_PEM" "$TLS_ROOT/strand/.config/Deskflow/tls/deskflow.pem"
 chmod 644 "$TLS_ROOT/strand/.config/Deskflow/tls/deskflow.pem"
-MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" deskflow_sync_tls_trust 0 "$TLS_ROOT/strand" "$TLS_ROOT/strand/.config/Deskflow/tls" "test-anchor" "desktop" "4242"
+MOCK_SSH_MODE=ok MOCK_SSH_SRC="$AUTH_PEM" deskflow_sync_tls_trust 0 "$TLS_ROOT/strand" "$TLS_ROOT/strand/.config/Deskflow/tls" "test-anchor" "desktop"
 [ "$(deskflow_cert_sha256 "$TLS_ROOT/strand/.config/Deskflow/tls/deskflow.pem")" = "$AUTH_FP" ]
 [ "$(stat -c '%a' "$TLS_ROOT/strand/.config/Deskflow/tls/deskflow.pem")" = "600" ]
 [ "$(cat "$TLS_ROOT/strand/.config/Deskflow/tls/trusted-clients")" = "v2:sha256:${AUTH_FP}" ]
 BAK_BEFORE="$(ls -1 "$TLS_ROOT/strand/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)"
 [ "$BAK_BEFORE" -eq 1 ]
-MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" deskflow_sync_tls_trust 0 "$TLS_ROOT/strand" "$TLS_ROOT/strand/.config/Deskflow/tls" "test-anchor" "desktop" "4242"
+MOCK_SSH_MODE=ok MOCK_SSH_SRC="$AUTH_PEM" deskflow_sync_tls_trust 0 "$TLS_ROOT/strand" "$TLS_ROOT/strand/.config/Deskflow/tls" "test-anchor" "desktop"
 [ "$(ls -1 "$TLS_ROOT/strand/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)" -eq "$BAK_BEFORE" ]
 
-# 4c. Hub unreachable & invalid payload refuse blind pinning
+# 4c. Anchor SSH unreachable & invalid payload refuse blind pinning
 cp "$DRIFT_PEM" "$TLS_ROOT/unreach/.config/Deskflow/tls/deskflow.pem"
 printf 'v2:sha256:%s\n' "$AUTH_FP" > "$TLS_ROOT/unreach/.config/Deskflow/tls/trusted-servers"
-unr_rc=0; unr_out="$(MOCK_CURL_MODE=fail deskflow_sync_tls_trust 0 "$TLS_ROOT/unreach" "$TLS_ROOT/unreach/.config/Deskflow/tls" "test-anchor" "desktop" "4242" 2>&1)" || unr_rc=$?
+unr_rc=0; unr_out="$(MOCK_SSH_MODE=fail deskflow_sync_tls_trust 0 "$TLS_ROOT/unreach" "$TLS_ROOT/unreach/.config/Deskflow/tls" "test-anchor" "desktop" 2>&1)" || unr_rc=$?
 [ "$unr_rc" -ne 0 ] && [ "$(cat "$TLS_ROOT/unreach/.config/Deskflow/tls/trusted-servers")" = "v2:sha256:${AUTH_FP}" ]
 
-miss_rc=0; miss_out="$(MOCK_CURL_MODE=fail deskflow_sync_tls_trust 0 "$TLS_ROOT/missing" "$TLS_ROOT/missing/.config/Deskflow/tls" "test-anchor" "desktop" "4242" 2>&1)" || miss_rc=$?
+miss_rc=0; miss_out="$(MOCK_SSH_MODE=fail deskflow_sync_tls_trust 0 "$TLS_ROOT/missing" "$TLS_ROOT/missing/.config/Deskflow/tls" "test-anchor" "desktop" 2>&1)" || miss_rc=$?
 [ "$miss_rc" -ne 0 ] && [ ! -f "$TLS_ROOT/missing/.config/Deskflow/tls/deskflow.pem" ]
 
-bad_rc=0; bad_out="$(MOCK_CURL_MODE=ok MOCK_CURL_SRC="$BAD_PAYLOAD" deskflow_sync_tls_trust 0 "$TLS_ROOT/unreach" "$TLS_ROOT/unreach/.config/Deskflow/tls" "test-anchor" "desktop" "4242" 2>&1)" || bad_rc=$?
+bad_rc=0; bad_out="$(MOCK_SSH_MODE=ok MOCK_SSH_SRC="$BAD_PAYLOAD" deskflow_sync_tls_trust 0 "$TLS_ROOT/unreach" "$TLS_ROOT/unreach/.config/Deskflow/tls" "test-anchor" "desktop" 2>&1)" || bad_rc=$?
 [ "$bad_rc" -ne 0 ] && [ "$(cat "$TLS_ROOT/unreach/.config/Deskflow/tls/trusted-servers")" = "v2:sha256:${AUTH_FP}" ]
 
-# 4d. doctor_check_local flags drift vs aligned cert
+# 4d. doctor_check_local flags drift vs aligned cert over pure SSH
 echo "testswarm" > "$TLS_ROOT/doc/.local/state/knot/active_swarm"
-printf 'SWARM_ID="testswarm"\nANCHOR_ID="desktop"\nANCHOR_HOST="test-anchor"\nHUB_PORT=4242\n' > "$TLS_ROOT/doc/.config/knot/swarms/testswarm/swarm.conf"
+printf 'SWARM_ID="testswarm"\nANCHOR_ID="desktop"\nANCHOR_HOST="test-anchor"\n' > "$TLS_ROOT/doc/.config/knot/swarms/testswarm/swarm.conf"
 cp "$DRIFT_PEM" "$TLS_ROOT/doc/.config/Deskflow/tls/deskflow.pem"
 source "$KNOT_ROOT/core/modules/doctor.sh"
-d1_rc=0; d1_out="$(HOME="$TLS_ROOT/doc" KNOT_NODE_ID="laptop" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" doctor_check_local 2>&1)" || d1_rc=$?
+d1_rc=0; d1_out="$(HOME="$TLS_ROOT/doc" KNOT_NODE_ID="laptop" MOCK_SSH_MODE=ok MOCK_SSH_SRC="$AUTH_PEM" doctor_check_local 2>&1)" || d1_rc=$?
 [ "$d1_rc" -ne 0 ] && echo "$d1_out" | grep -q "DRIFT detected"
 
 cp "$AUTH_PEM" "$TLS_ROOT/doc/.config/Deskflow/tls/deskflow.pem"
-d2_rc=0; d2_out="$(HOME="$TLS_ROOT/doc" KNOT_NODE_ID="laptop" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" doctor_check_local 2>&1)" || d2_rc=$?
-echo "$d2_out" | grep -q "matches authoritative Anchor Hub"
-echo "  -> TLS drift detection, 0600 backup/pinning, unreachable refusal & doctor check: OK"
+d2_rc=0; d2_out="$(HOME="$TLS_ROOT/doc" KNOT_NODE_ID="laptop" MOCK_SSH_MODE=ok MOCK_SSH_SRC="$AUTH_PEM" doctor_check_local 2>&1)" || d2_rc=$?
+echo "$d2_out" | grep -q "matches authoritative Anchor ("
+echo "  -> Pure-SSH TLS drift detection, 0600 backup/pinning, unreachable refusal & doctor check: OK"

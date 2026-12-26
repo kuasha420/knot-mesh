@@ -56,9 +56,8 @@ done
 
 # 2. Active top-level subcommands (-h, --help, and root help coverage)
 SUBCOMMANDS=(
-  onboard update sync resolve status exec kvm screen autologin kdeconnect
-  display swarm color quota auth hub agent task worktree sleep clip doctor
-  shutdown topology mcp socket node offboard
+  onboard update sync fleet-sync resolve status exec kvm screen autologin kdeconnect
+  display swarm color clip doctor shutdown topology socket node offboard
 )
 
 HELP_OUT="$("$KNOT_BIN" --help)"
@@ -66,7 +65,7 @@ for sub in "${SUBCOMMANDS[@]}"; do
   assert_rc 0 "knot $sub -h" "$KNOT_BIN" "$sub" -h
   assert_rc 0 "knot $sub --help" "$KNOT_BIN" "$sub" --help
   test_total=$((test_total + 1))
-  if echo "$HELP_OUT" | grep -qE "knot $sub[ \[]"; then
+  if echo "$HELP_OUT" | grep -qE "knot $sub([ \[]|$)"; then
     echo "0" > "$RESULTS_DIR/${test_total}.rc"
   else
     echo "1" > "$RESULTS_DIR/${test_total}.rc"
@@ -74,11 +73,18 @@ for sub in "${SUBCOMMANDS[@]}"; do
   fi
 done
 
+# Verify sync --help documents --fleet
+test_total=$((test_total + 1))
+if "$KNOT_BIN" sync --help | grep -qF -- "--fleet"; then
+  echo "0" > "$RESULTS_DIR/${test_total}.rc"
+else
+  echo "1" > "$RESULTS_DIR/${test_total}.rc"
+  echo "  [FAIL] knot sync --help missing '--fleet'" > "$RESULTS_DIR/${test_total}.msg"
+fi
+
 # 3. Active nested subcommand help (exit 0)
 NESTED=(
   "swarm switch" "display extend" "display stop" "display vmon"
-  "auth login" "auth import" "auth switch" "auth remove" "auth status" "auth list"
-  "worktree add" "worktree remove" "worktree list" "worktree normalize" "worktree provision"
   "topology show" "topology align-internal" "topology guide" "topology link" "topology unlink" "topology remove" "topology set-anchor"
   "screen unlock" "screen lock" "screen login" "screen status"
   "node remove" "node rename" "node list"
@@ -89,16 +95,18 @@ for nested in "${NESTED[@]}"; do
 done
 
 # 4. Purged / unknown commands & unknown flags (exit 1)
-for purged in unknown-root-cmd council kafe ledger project chat artifact memory repair; do
+for purged in unknown-root-cmd council kafe ledger project chat artifact memory repair \
+              auth hub agent task quota mcp worktree sleep wake enroll; do
   assert_rc 1 "knot $purged (rejected)" "$KNOT_BIN" "$purged"
 done
-for bad_sub in "swarm wave" "swarm unknown" "display launch" "display unknown" "display vmon unknown" \
-               "kdeconnect unknown" "screen unknown" "worktree unknown" "hub unknown" "agent unknown" \
-               "task unknown" "sleep unknown" "clip unknown" "topology unknown" "node unknown"; do
+for bad_sub in "swarm wave" "swarm status" "swarm onboard" "swarm unknown" \
+               "display launch" "display unknown" "display vmon unknown" \
+               "kdeconnect unknown" "screen unknown" \
+               "clip unknown" "topology unknown" "node unknown"; do
   # shellcheck disable=SC2086
   assert_rc 1 "knot $bad_sub (rejected)" "$KNOT_BIN" $bad_sub
 done
-for bad_flag in "--unknown-flag" "worktree --unknown-flag" "auth --unknown-flag" "mcp --unknown-flag" \
+for bad_flag in "--unknown-flag" \
                 "swarm --unknown-flag" "display --unknown-flag" "kdeconnect --unknown-flag" \
                 "clip --unknown-flag" "topology --unknown-flag" "node --unknown-flag" "offboard --unknown-flag"; do
   # shellcheck disable=SC2086

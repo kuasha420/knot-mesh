@@ -5,7 +5,7 @@ set -euo pipefail
 # Exercises real product functions in core/modules/{kdeconnect,autologin,doctor}.sh.
 
 KNOT_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-unset KNOT_NODE_ID KNOT_HUB_URL KNOT_RUN_ID KNOT_ACTIVE_SWARM
+unset KNOT_NODE_ID KNOT_RUN_ID KNOT_ACTIVE_SWARM
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -103,12 +103,6 @@ echo "  interface org.freedesktop.portal.RemoteDesktop {"
 echo "  interface org.freedesktop.portal.InputCapture {"
 EOF
 
-cat << 'EOF' > "$MOCK_BIN/agy"
-#!/usr/bin/env bash
-set -euo pipefail
-[ "${1:-}" = "--version" ] && echo "antigravity 1.0.0-mock" || echo '{"status":"SUCCESS"}'
-EOF
-
 cat << 'EOF' > "$MOCK_BIN/systemd-run"
 #!/usr/bin/env bash
 set -euo pipefail
@@ -126,7 +120,7 @@ EOF
 for stub in ssh nmap nc socat; do
   printf '#!/usr/bin/env bash\nset -euo pipefail\necho "ok"\n' > "$MOCK_BIN/$stub"
 done
-for stub in sudo curl avahi-resolve getent; do
+for stub in sudo avahi-resolve getent; do
   printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 1\n' > "$MOCK_BIN/$stub"
 done
 printf '#!/usr/bin/env bash\nset -euo pipefail\necho "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.200 ms"\n' > "$MOCK_BIN/ping"

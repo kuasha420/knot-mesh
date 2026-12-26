@@ -23,12 +23,12 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y openssh-client iproute2 jq sqlite3 openssl netcat-openbsd
+          sudo apt-get install -y openssh-client iproute2 jq openssl netcat-openbsd
 
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest typeguard anyio platformdirs
+          pip install pytest
 
       - name: Run Full Hermetic Test & PSL Integrity Runner
         run: bash tests/run_all.sh

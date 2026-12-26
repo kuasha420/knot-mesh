@@ -41,7 +41,7 @@ echo "# knot-mesh" > "$MOCK_ROOT/runtime/skills/knot-mesh/SKILL.md"
 
 # Seed dangling legacy skill symlinks & unrelated custom skill symlink
 SKILLS_DIR="$HOME/.gemini/config/skills"
-mkdir -p "$SKILLS_DIR" "$TMP_DIR/external_skill" "$HOME/.gemini/antigravity-cli"
+mkdir -p "$SKILLS_DIR" "$TMP_DIR/external_skill"
 ln -s "$MOCK_ROOT/runtime/skills/swarm-council" "$SKILLS_DIR/swarm-council"
 ln -s "$MOCK_ROOT/runtime/skills/core-mesh" "$SKILLS_DIR/core-mesh"
 ln -s "$TMP_DIR/external_skill" "$SKILLS_DIR/user-custom-skill"

@@ -16,7 +16,7 @@ export XDG_DATA_HOME="$HOME/.local/share"
 export XDG_STATE_HOME="$HOME/.local/state"
 export XDG_CACHE_HOME="$HOME/.cache"
 export KNOT_RUNTIME_DIR="$TMP_DIR/run"
-unset KNOT_NODE_ID KNOT_ACTIVE_SWARM KNOT_HUB_URL KNOT_RUN_ID
+unset KNOT_NODE_ID KNOT_ACTIVE_SWARM KNOT_RUN_ID
 
 MOCK_BIN="$TMP_DIR/mock_bin"
 mkdir -p "$HOME/.config/knot/swarms/testswarm/nodes" "$HOME/.config/Deskflow" \
@@ -99,7 +99,7 @@ LOCAL_HOST="$(bash -c "source '$KNOT_ROOT/core/lib.sh' && knot_detect_hostname")
 echo "testswarm" > "$HOME/.local/state/knot/active_swarm"
 echo "testswarm" > "$HOME/.config/knot/active_swarm"
 echo "desktop" > "$HOME/.config/knot/node_id"
-printf 'SWARM_ID="testswarm"\nANCHOR_ID="desktop"\nANCHOR_HOST="%s"\nHUB_PORT=4242\n' "$LOCAL_HOST" > "$HOME/.config/knot/swarms/testswarm/swarm.conf"
+printf 'SWARM_ID="testswarm"\nANCHOR_ID="desktop"\nANCHOR_HOST="%s"\n' "$LOCAL_HOST" > "$HOME/.config/knot/swarms/testswarm/swarm.conf"
 printf '{"id":"desktop","hostname":"%s","role":"anchor","user":"testuser","port":22,"ip_hint":"127.0.0.1"}\n' "$LOCAL_HOST" > "$HOME/.config/knot/swarms/testswarm/nodes/desktop.json"
 printf '{"id":"laptop","hostname":"laptop","role":"strand","user":"testuser","port":22,"ip_hint":"192.0.2.11"}\n' > "$HOME/.config/knot/swarms/testswarm/nodes/laptop.json"
 printf '{"anchor":"desktop","screens":["desktop","laptop"],"layout":{"desktop":{"left":{"node":"laptop","span":[0,100]}}}}\n' > "$HOME/.config/knot/swarms/testswarm/topology.json"

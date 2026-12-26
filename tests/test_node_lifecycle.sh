@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Knot Mesh - Consolidated Node Lifecycle Suite (Offboard, Remove, Rename, List)
-# Hermetic: mocks ssh, qdbus6, kdeconnect-cli, systemctl, sudo, curl, avahi-resolve, getent, nmap, nc, ping.
+# Hermetic: mocks ssh, qdbus6, kdeconnect-cli, systemctl, sudo, avahi-resolve, getent, nmap, nc, ping.
 
 KNOT_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 KNOT_BIN="$KNOT_ROOT/bin/knot"
@@ -25,7 +25,7 @@ mkdir -p "$MOCK_BIN" "$LOG_DIR" "$NODES_DIR" \
          "$KNOT_RUNTIME_DIR"
 
 export PATH="$MOCK_BIN:$PATH"
-unset KNOT_NODE_ID KNOT_ACTIVE_SWARM KNOT_HUB_URL KNOT_RUN_ID WAYLAND_DISPLAY
+unset KNOT_NODE_ID KNOT_ACTIVE_SWARM KNOT_RUN_ID WAYLAND_DISPLAY
 
 # Fast hermetic mocks (including getent to eliminate 1.5s resolver DNS stalls)
 cat << 'EOF' > "$MOCK_BIN/ssh"
@@ -102,12 +102,6 @@ set -euo pipefail
 exit 1
 EOF
 
-cat << 'EOF' > "$MOCK_BIN/curl"
-#!/usr/bin/env bash
-set -euo pipefail
-exit 7
-EOF
-
 cat << 'EOF' > "$MOCK_BIN/avahi-resolve"
 #!/usr/bin/env bash
 set -euo pipefail
@@ -177,7 +171,6 @@ SWARM_ID="testswarm"
 SWARM_NAME="Test Swarm"
 ANCHOR_ID="desktop"
 ANCHOR_HOST="desktop-anchor"
-HUB_PORT=4242
 EOF
   cp "$SWARM_DIR/swarm.conf" "$HOME/.config/knot/swarms/testswarm.conf"
   echo "testswarm" > "$HOME/.local/state/knot/active_swarm"

@@ -4,7 +4,7 @@ set -euo pipefail
 # Knot Mesh - Node ID Semantics, Multi-Swarm Role Switching, Exec Contract & Path Normalization
 
 KNOT_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-unset KNOT_NODE_ID KNOT_HUB_URL KNOT_RUN_ID KNOT_ACTIVE_SWARM
+unset KNOT_NODE_ID KNOT_RUN_ID KNOT_ACTIVE_SWARM
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -54,7 +54,7 @@ echo "test-worker" > "$HOME/.config/knot/node_id"
 [ "$(KNOT_NODE_ID="" PATH="$FAKE_BIN" knot_detect_node_id)" = "test-worker" ]
 rm -f "$HOME/.config/knot/node_id"
 
-printf 'SWARM_ID="audit-swarm"\nANCHOR_ID="desktop"\nANCHOR_HOST="mock-anchor-box"\nHUB_PORT=4242\n' > "$HOME/.config/knot/swarms/audit-swarm/swarm.conf"
+printf 'SWARM_ID="audit-swarm"\nANCHOR_ID="desktop"\nANCHOR_HOST="mock-anchor-box"\n' > "$HOME/.config/knot/swarms/audit-swarm/swarm.conf"
 printf '{"id":"handheld-1","hostname":"%s","aliases":["worker-beta"],"user":"user_b","role":"strand"}\n' "$detected_h" > "$HOME/.config/knot/swarms/audit-swarm/nodes/handheld-1.json"
 printf '{"id":"desktop","hostname":"mock-anchor-box","user":"user_a","role":"anchor","port":42069,"ip_hint":"192.168.1.10"}\n' > "$HOME/.config/knot/swarms/audit-swarm/nodes/desktop.json"
 export KNOT_ACTIVE_SWARM="audit-swarm"
@@ -63,7 +63,7 @@ export KNOT_ACTIVE_SWARM="audit-swarm"
 echo "  -> Hostname & manifest node_id detection without hostname cmd: OK"
 
 echo "=== [2/4] Multi-Swarm Anchor vs Strand Role Switching ==="
-printf 'SWARM_ID="alt-swarm"\nANCHOR_ID="handheld-1"\nANCHOR_HOST="%s"\nHUB_PORT=4242\n' "$detected_h" > "$HOME/.config/knot/swarms/alt-swarm/swarm.conf"
+printf 'SWARM_ID="alt-swarm"\nANCHOR_ID="handheld-1"\nANCHOR_HOST="%s"\n' "$detected_h" > "$HOME/.config/knot/swarms/alt-swarm/swarm.conf"
 printf '{"id":"handheld-1","hostname":"%s","role":"anchor","user":"user_b"}\n' "$detected_h" > "$HOME/.config/knot/swarms/alt-swarm/nodes/handheld-1.json"
 
 knot_load_swarm_profile "audit-swarm"
@@ -79,20 +79,19 @@ echo "=== [3/4] Resolver Local Tier & knot exec Subshell Export Contract ==="
 [ "$(bash "$KNOT_ROOT/core/resolver.sh" "handheld-1")" = "127.0.0.1" ]
 [ "$(bash "$KNOT_ROOT/core/resolver.sh" "$detected_h")" = "127.0.0.1" ]
 
-exec_out="$("$KNOT_ROOT/bin/knot" exec local 'echo "NID=$KNOT_NODE_ID;HUB=$KNOT_HUB_URL;P=$PATH"')"
+exec_out="$("$KNOT_ROOT/bin/knot" exec local 'echo "NID=$KNOT_NODE_ID;ANC=$KNOT_MESH_ANCHOR;P=$PATH"')"
 echo "$exec_out" | grep -q "NID=handheld-1"
-echo "$exec_out" | grep -q "HUB=https://"
+echo "$exec_out" | grep -q "ANC=desktop"
 echo "$exec_out" | grep -q "P=.*/.local/bin"
 
 exec_h="$("$KNOT_ROOT/bin/knot" exec "$detected_h" 'echo "NID=$KNOT_NODE_ID"')"
 echo "$exec_h" | grep -q "NID=handheld-1"
 echo "  -> Local resolver & knot exec env exports: OK"
 
-echo "=== [4/4] Cross-Node Home Path Normalization & CLI worktree normalize ==="
+echo "=== [4/4] Cross-Node Home Path Normalization ==="
 [ "$(knot_path_normalize "/home/user_a/Dev/app" "/home/user_b")" = "/home/user_b/Dev/app" ]
 [ "$(knot_path_normalize "file:///home/user_a/Dev/app" "/home/user_b")" = "file:///home/user_b/Dev/app" ]
 [ "$(knot_path_normalize "~/Dev/app" "/home/user_c")" = "/home/user_c/Dev/app" ]
 [ "$(knot_path_to_portable "/home/user_a/Dev/app")" = "~/Dev/app" ]
 [ "$(knot_path_from_portable "file://~/Dev/app" "/home/user_c")" = "file:///home/user_c/Dev/app" ]
-[ "$("$KNOT_ROOT/bin/knot" worktree normalize "/home/user_a/Dev/app" "/home/user_b")" = "/home/user_b/Dev/app" ]
 echo "  -> Cross-node home path normalization: OK"
