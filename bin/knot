@@ -575,6 +575,34 @@ cmd_ledger() {
 }
 
 
+_knot_resolve_anchor_id() {
+  local active_swarm="${1:-$(knot_get_active_swarm)}"
+  local anchor_id=""
+  if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
+    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
+    if knot_load_swarm_profile "$active_swarm"; then
+      anchor_id="${ANCHOR_ID:-}"
+    fi
+  fi
+  local nodes_dir=""
+  if nodes_dir="$(knot_get_nodes_dir)" && [ -d "$nodes_dir" ]; then
+    if [ -z "$anchor_id" ] || [ ! -f "$nodes_dir/${anchor_id}.json" ]; then
+      for mf in "$nodes_dir/"*.json; do
+        [ -e "$mf" ] || continue
+        if grep -qE '"role"[[:space:]]*:[[:space:]]*"anchor"' "$mf"; then
+          local mid
+          mid="$(awk -F'"' '/"id":/ {print $4; exit}' "$mf")"
+          if [ -n "$mid" ]; then
+            anchor_id="$mid"
+            break
+          fi
+        fi
+      done
+    fi
+  fi
+  echo "${anchor_id:-desktop}"
+}
+
 cmd_exec() {
   if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
     echo "Usage: knot exec [-P|--parallel] [--timeout <seconds>] [-t] <node_id|--all> <command>"
@@ -635,10 +663,12 @@ cmd_exec() {
 
   local active_swarm
   active_swarm="$(knot_get_active_swarm)"
-  local anchor_host="desktop.local"
+  local anchor_id
+  anchor_id="$(_knot_resolve_anchor_id "$active_swarm")"
+  local anchor_host="${anchor_id}.local"
   local hub_port=4242
   if knot_load_swarm_profile "$active_swarm"; then
-    anchor_host="${ANCHOR_HOST:-desktop.local}"
+    anchor_host="${ANCHOR_HOST:-${anchor_id}.local}"
     hub_port="${HUB_PORT:-4242}"
   fi
 
@@ -646,7 +676,7 @@ cmd_exec() {
   my_node_id="$(knot_detect_node_id)"
   my_host="$(knot_detect_hostname)"
 
-  local anchor_env="export KNOT_MESH_ANCHOR=\"desktop\";"
+  local anchor_env="export KNOT_MESH_ANCHOR=\"$anchor_id\";"
   local council_env=""
   if [ -n "${KNOT_COUNCIL_RUN_ID:-}" ]; then
     council_env="export KNOT_RUN_ID=\"$KNOT_COUNCIL_RUN_ID\"; export KNOT_COUNCIL_RUN_ID=\"$KNOT_COUNCIL_RUN_ID\";"
@@ -904,11 +934,21 @@ cmd_kvm() {
   my_host="$(knot_detect_hostname)"
   local active_swarm
   active_swarm="$(knot_get_active_swarm)"
-  local anchor_host="desktop"
-  local anchor_id="desktop"
+  local anchor_id
+  anchor_id="$(_knot_resolve_anchor_id "$active_swarm")"
+  local anchor_host="$anchor_id"
   if knot_load_swarm_profile "$active_swarm"; then
-    anchor_id="${ANCHOR_ID:-desktop}"
-    anchor_host="${ANCHOR_HOST:-desktop}"
+    if [ -n "${ANCHOR_HOST:-}" ] && [ "${ANCHOR_ID:-}" = "$anchor_id" ]; then
+      anchor_host="$ANCHOR_HOST"
+    fi
+  fi
+  local a_manifest=""
+  if a_manifest="$(knot_get_manifest_path "$anchor_id")" && [ -f "$a_manifest" ]; then
+    local m_host
+    m_host="$(awk -F'"' '/"hostname":/ {print $4; exit}' "$a_manifest")"
+    if [ -n "$m_host" ]; then
+      anchor_host="$m_host"
+    fi
   fi
 
   local is_anchor=0
@@ -984,14 +1024,15 @@ cmd_kvm() {
       local my_host
       my_host="$(knot_detect_hostname)"
       local established=""
-      if [ "$my_host" = "$anchor_host" ]; then
+      if [ "$is_anchor" -eq 1 ] || [ "$my_host" = "$anchor_host" ]; then
         local ss_out
         if ss_out="$(ss -H -tn state established sport = :24800)"; then
           established="$(echo "$ss_out" | awk '{print $4}' | cut -d: -f1)"
         fi
       else
+        local ssh_target="${anchor_id:-$anchor_host}"
         local ssh_ss_out
-        if ssh_ss_out="$(ssh -o BatchMode=yes -o ConnectTimeout=2 desktop "ss -H -tn state established sport = :24800")"; then
+        if ssh_ss_out="$(ssh -o BatchMode=yes -o ConnectTimeout=2 "$ssh_target" "ss -H -tn state established sport = :24800")"; then
           established="$(echo "$ssh_ss_out" | awk '{print $4}' | cut -d: -f1)"
         fi
       fi

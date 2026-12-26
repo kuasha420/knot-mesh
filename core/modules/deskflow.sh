@@ -399,7 +399,7 @@ deskflow_fetch_anchor_cert() {
   local out_path="$4"
   local curl_err=""
 
-  if curl_err="$(curl -kfsSL --max-time 10 "https://${anchor_host}:${hub_port}/dist/deskflow.pem" -o "$out_path" 2>&1)"; then
+  if curl_err="$(knot_curl_hub -fsSL --max-time 10 "https://${anchor_host}:${hub_port}/dist/deskflow.pem" -o "$out_path" 2>&1)"; then
     if deskflow_cert_sha256 "$out_path" >/dev/null; then
       chmod 600 "$out_path"
       return 0
@@ -419,7 +419,7 @@ deskflow_fetch_anchor_cert() {
   if [ -n "$knot_cli" ]; then
     local resolved_ip=""
     if resolved_ip="$("$knot_cli" resolve "$anchor_target" "$hub_port" 2>&1)" && [ -n "$resolved_ip" ]; then
-      if curl_err="$(curl -kfsSL --max-time 10 "https://${resolved_ip}:${hub_port}/dist/deskflow.pem" -o "$out_path" 2>&1)"; then
+      if curl_err="$(knot_curl_hub -fsSL --max-time 10 "https://${resolved_ip}:${hub_port}/dist/deskflow.pem" -o "$out_path" 2>&1)"; then
         if deskflow_cert_sha256 "$out_path" >/dev/null; then
           chmod 600 "$out_path"
           return 0
@@ -603,8 +603,9 @@ NOTIFY_EOF
   fi
 
   if [ -f "$KNOT_ROOT/core/shim/input_capture_shim.c" ] && { [ ! -f /usr/local/lib/knot/libinputcapture-persist.so ] || [ "$KNOT_ROOT/core/shim/input_capture_shim.c" -nt /usr/local/lib/knot/libinputcapture-persist.so ]; }; then
-    sudo mkdir -p /usr/local/lib/knot
-    if ! sudo gcc -Wall -Wextra -O2 -shared -fPIC \
+    if ! sudo mkdir -p /usr/local/lib/knot; then
+      knot_log_warn "Failed to create /usr/local/lib/knot for libinputcapture-persist.so"
+    elif ! sudo gcc -Wall -Wextra -O2 -shared -fPIC \
       "$KNOT_ROOT/core/shim/input_capture_shim.c" \
       $(pkg-config --cflags --libs libportal) -ldl \
       -o /usr/local/lib/knot/libinputcapture-persist.so; then
@@ -803,8 +804,6 @@ if [ "$IS_ANCHOR" -eq 1 ]; then
                 "${KNOT_CLI:+$(dirname "$KNOT_CLI")/../core/modules/compile_deskflow.py}" \
                 "/usr/lib/knot-mesh/core/modules/compile_deskflow.py" \
                 "/usr/local/lib/knot-mesh/core/modules/compile_deskflow.py" \
-                "/usr/share/knot-mesh/core/modules/compile_deskflow.py" \
-                "/usr/local/share/knot-mesh/core/modules/compile_deskflow.py" \
                 "$HOME/.local/share/knot-mesh/core/modules/compile_deskflow.py" \
                 "$HOME/knot/core/modules/compile_deskflow.py"; do
     if [ -r "$c_path" ]; then

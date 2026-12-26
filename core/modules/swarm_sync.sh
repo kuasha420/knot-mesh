@@ -391,12 +391,12 @@ swarm_sync_strand_pull() {
     knot_log_info "Attempting to pull topology from Anchor Hub (https://${anchor_host}:${hub_port})..."
     local topo_out="$target_swarm_dir/topology.json"
     local hub_err=""
-    if hub_err="$(curl -kfsSL "https://${anchor_host}:${hub_port}/topology" -o "$topo_out" 2>&1)"; then
+    if hub_err="$(knot_curl_hub -fsSL "https://${anchor_host}:${hub_port}/topology" -o "$topo_out" 2>&1)"; then
       pulled=1
       knot_log_ok "Successfully pulled latest topology from Anchor Hub."
 
       local nodes_json=""
-      if nodes_json="$(curl -kfsSL "https://${anchor_host}:${hub_port}/nodes" 2>&1)"; then
+      if nodes_json="$(knot_curl_hub -fsSL "https://${anchor_host}:${hub_port}/nodes")"; then
         local extract_err=""
         if ! extract_err="$(python3 -c '
 import json, sys, os, re

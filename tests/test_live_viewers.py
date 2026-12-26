@@ -547,7 +547,7 @@ def test_hub_post_nodes_remove_endpoint(tmp_path):
 
     db_file = str(tmp_path / "hub_remove.db")
     db = hub_mod.Database(db_file)
-    db.register_node_heartbeat("rog-ally", "psl-0000", ["handheld"])
+    db.register_node_heartbeat("rog-ally", "handheld-01", ["handheld"])
     db.set_node_activity("rog-ally", {"state": "active"})
 
     class TestHandler(hub_mod.HubRequestHandler):
@@ -599,13 +599,13 @@ def test_hub_post_nodes_remove_endpoint(tmp_path):
 
 
 def test_capture_node_screen_live_db_ip_disambiguation(tmp_path, monkeypatch):
-    """Verify capture_node_screen() prefers live DB IP and disambiguates shared hostnames (psl-0000) by exact id."""
+    """Verify capture_node_screen() prefers live DB IP and disambiguates shared hostnames (handheld-01) by exact id."""
     from core.hub import hub as hub_mod
 
     db_file = str(tmp_path / "hub_screen.db")
     db = hub_mod.Database(db_file)
-    db.register_node_heartbeat("steamdeck", "psl-0000", ["handheld"], ip="192.168.1.50")
-    db.register_node_heartbeat("rog-ally", "psl-0000", ["handheld"], ip="192.168.1.99")
+    db.register_node_heartbeat("steamdeck", "handheld-01", ["handheld"], ip="192.168.1.50")
+    db.register_node_heartbeat("rog-ally", "handheld-01", ["handheld"], ip="192.168.1.99")
 
     # Make rog-ally's heartbeat strictly newer so a naive hostname query would pick 192.168.1.99
     conn = sqlite3.connect(db_file)
@@ -625,7 +625,7 @@ def test_capture_node_screen_live_db_ip_disambiguation(tmp_path, monkeypatch):
 
     manifest = {
         "id": "steamdeck",
-        "hostname": "psl-0000",
+        "hostname": "handheld-01",
         "role": "strand",
         "ip_hint": "192.168.1.10",
         "user": "deck",

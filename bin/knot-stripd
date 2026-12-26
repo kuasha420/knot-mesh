@@ -21,7 +21,7 @@ import threading
 import time
 from typing import Dict, List, Optional, Set
 
-script_dir = os.path.dirname(os.path.abspath(__file__))
+script_dir = os.path.dirname(os.path.realpath(__file__))
 knot_root = os.path.abspath(os.path.join(script_dir, ".."))
 if knot_root not in sys.path:
     sys.path.insert(0, knot_root)
@@ -242,10 +242,10 @@ class KnotStripDaemon(QObject):
 
         swarms_dir = os.path.expanduser("~/.config/knot/swarms")
         if os.path.isdir(swarms_dir):
-            for d in os.listdir(swarms_dir):
+            for d in sorted(os.listdir(swarms_dir)):
                 if os.path.isfile(os.path.join(swarms_dir, d, "topology.json")):
                     return d
-        return "office"
+        return "home"
 
     def _load_topology(self):
         top_path = os.path.expanduser(f"~/.config/knot/swarms/{self.swarm_name}/topology.json")
@@ -482,7 +482,7 @@ class KnotStripDaemon(QObject):
                                     if now - last_toggle > 0.4:
                                         last_toggle = now
                                         if self.is_local_anchor(self.active_screen):
-                                            knot_bin = shutil.which("knot") or os.path.abspath(os.path.join(os.path.dirname(__file__), "knot"))
+                                            knot_bin = shutil.which("knot") or os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "knot"))
                                             subprocess.Popen([knot_bin, "kvm", "lock-toggle"])
                                         else:
                                             sys.stderr.write(f"[knot-stripd] ScrollLock ignored; cursor on remote screen '{self.active_screen}'\n")
@@ -499,43 +499,69 @@ class KnotStripDaemon(QObject):
 
     def _journal_worker(self):
         cmd = ["journalctl", "--user-unit=knot-deskflow.service", "-f", "-n", "0", "-o", "cat"]
-        try:
-            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
-            while not self._stop_event.is_set():
-                line = proc.stdout.readline()
-                if not line:
-                    break
+        backoff = 1.0
+        while not self._stop_event.is_set():
+            proc = None
+            try:
+                proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+                while not self._stop_event.is_set():
+                    line = proc.stdout.readline()
+                    if not line:
+                        break
+                    backoff = 1.0
 
-                # Connection event
-                m_conn = re.search(r'client "([^"]+)" has connected', line)
-                if m_conn:
-                    cname = m_conn.group(1)
-                    for ctrl in self.controllers:
-                        if ctrl.matches_name(cname):
-                            ctrl.set_connected(True)
+                    # Connection event
+                    m_conn = re.search(r'client "([^"]+)" has connected', line)
+                    if m_conn:
+                        cname = m_conn.group(1)
+                        for ctrl in self.controllers:
+                            if ctrl.matches_name(cname):
+                                ctrl.set_connected(True)
 
-                # Disconnection event
-                m_dis = re.search(r'client "([^"]+)" (?:has disconnected|is dead)', line)
-                if m_dis:
-                    cname = m_dis.group(1)
-                    for ctrl in self.controllers:
-                        if ctrl.matches_name(cname):
-                            ctrl.set_connected(False)
+                    # Disconnection event
+                    m_dis = re.search(r'client "([^"]+)" (?:has disconnected|is dead)', line)
+                    if m_dis:
+                        cname = m_dis.group(1)
+                        for ctrl in self.controllers:
+                            if ctrl.matches_name(cname):
+                                ctrl.set_connected(False)
 
-                # Cursor crossover triggers & active screen tracking
-                m_switch = re.search(r'switch from "([^"]+)" to "([^"]+)"', line)
-                if m_switch:
-                    src, dst = m_switch.group(1), m_switch.group(2)
-                    self.active_screen = dst
-                    for ctrl in self.controllers:
-                        if ctrl.matches_name(dst):
-                            ctrl.trigger_crossover()
-                        elif ctrl.matches_name(src) and self.is_local_anchor(dst):
-                            ctrl.trigger_crossover()
-                elif 'started server' in line or 'resetting server' in line:
-                    self.active_screen = self.local_hostname
-        except (OSError, subprocess.SubprocessError, ValueError) as e:
-            sys.stderr.write(f"[knot-stripd] Journal reader error: {e}\n")
+                    # Cursor crossover triggers & active screen tracking
+                    m_switch = re.search(r'switch from "([^"]+)" to "([^"]+)"', line)
+                    if m_switch:
+                        src, dst = m_switch.group(1), m_switch.group(2)
+                        self.active_screen = dst
+                        for ctrl in self.controllers:
+                            if ctrl.matches_name(dst):
+                                ctrl.trigger_crossover()
+                            elif ctrl.matches_name(src) and self.is_local_anchor(dst):
+                                ctrl.trigger_crossover()
+                    elif 'started server' in line or 'resetting server' in line:
+                        self.active_screen = self.local_hostname
+
+                if not self._stop_event.is_set():
+                    rc = proc.poll()
+                    sys.stderr.write(f"[knot-stripd] journalctl exited unexpectedly (rc={rc}); reconnecting in {backoff:.1f}s\n")
+            except (OSError, subprocess.SubprocessError, ValueError) as e:
+                sys.stderr.write(f"[knot-stripd] Journal reader error: {e}; retrying in {backoff:.1f}s\n")
+            finally:
+                if proc is not None:
+                    if proc.poll() is None:
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=2)
+                        except (OSError, subprocess.SubprocessError) as te:
+                            sys.stderr.write(f"[knot-stripd] Notice terminating journalctl: {te}\n")
+                    for stream in (proc.stdout, proc.stderr):
+                        if stream is not None:
+                            try:
+                                stream.close()
+                            except OSError as ce:
+                                sys.stderr.write(f"[knot-stripd] Notice closing journalctl stream: {ce}\n")
+
+            if self._stop_event.wait(backoff):
+                break
+            backoff = min(backoff * 2.0, 10.0)
 
 def generate_qml_for_edge(edge: str, span: List[int]) -> str:
     direction = edge.lower().strip()
@@ -632,6 +658,7 @@ def main():
         except (ValueError, RuntimeError, TypeError) as e:
             sys.stderr.write(f"[knot-stripd] Error initializing edge {ctrl.edge}: {e}\n")
 
+    app.aboutToQuit.connect(daemon._stop_event.set)
     daemon.start_engine()
     sys.exit(app.exec())
 

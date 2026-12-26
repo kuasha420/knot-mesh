@@ -181,8 +181,7 @@ fi
 
 export HOME="$MOCK_REMOTE_HOME"
 cd "$MOCK_REMOTE_HOME"
-eval "$cmd"
-exit 0
+exec bash -c "$cmd"
 MOCK_SSH_EOF
 chmod +x "$MOCK_BIN/ssh"
 
@@ -207,6 +206,7 @@ out=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
+    --cacert|--max-time|--connect-timeout) shift 2 ;;
     -*) shift ;;
     *) url="$1"; shift ;;
   esac

@@ -10,29 +10,64 @@ fi
 source "$KNOT_ROOT/core/lib.sh"
 source "$KNOT_ROOT/core/modules/autounlock.sh"
 
+autologin_resolve_anchor_id() {
+  local active_swarm
+  active_swarm="$(knot_get_active_swarm)"
+  local anchor_id=""
+  if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
+    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
+    if knot_load_swarm_profile "$active_swarm"; then
+      anchor_id="${ANCHOR_ID:-}"
+    fi
+  fi
+  local nodes_dir=""
+  if command -v knot_get_nodes_dir >/dev/null && nodes_dir="$(knot_get_nodes_dir)" && [ -d "$nodes_dir" ]; then
+    if [ -z "$anchor_id" ] || [ ! -f "$nodes_dir/${anchor_id}.json" ]; then
+      for mf in "$nodes_dir/"*.json; do
+        [ -e "$mf" ] || continue
+        if grep -qE '"role"[[:space:]]*:[[:space:]]*"anchor"' "$mf"; then
+          local mid
+          mid="$(awk -F'"' '/"id":/ {print $4; exit}' "$mf")"
+          if [ -n "$mid" ]; then
+            anchor_id="$mid"
+            break
+          fi
+        fi
+      done
+    fi
+  fi
+  echo "$anchor_id"
+}
+
 autologin_is_anchor() {
-  local my_host
+  local my_host my_node_id
   my_host="$(knot_detect_hostname)"
+  my_node_id="$(knot_detect_node_id)"
   local active_swarm
   active_swarm="$(knot_get_active_swarm)"
   if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
     local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
-    if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
-      # shellcheck disable=SC1090
-      source "/etc/knot/swarms.d/${active_swarm}.conf"
-      if [ "$my_host" = "${ANCHOR_HOST:-}" ] || [ "$my_host" = "${ANCHOR_ID:-}" ]; then
+    if knot_load_swarm_profile "$active_swarm"; then
+      if [ "$my_host" = "${ANCHOR_HOST:-}" ] || [ "${my_host%%.*}" = "${ANCHOR_HOST%%.*}" ] || [ "$my_host" = "${ANCHOR_ID:-}" ] || [ "$my_node_id" = "${ANCHOR_ID:-}" ]; then
         return 0
       fi
     fi
   fi
 
-  if command -v knot_get_manifest_path >/dev/null; then
-    local a_manifest=""
-    if a_manifest="$(knot_get_manifest_path "desktop")" && [ -f "$a_manifest" ]; then
-      local h
-      h="$(awk -F'"' '/"hostname":/ {print $4}' "$a_manifest")"
-      if [ -n "$h" ] && [ "$my_host" = "$h" ]; then
-        return 0
+  local anchor_id=""
+  anchor_id="$(autologin_resolve_anchor_id)"
+  if [ -n "$anchor_id" ]; then
+    if [ "$my_node_id" = "$anchor_id" ] || [ "$my_host" = "$anchor_id" ]; then
+      return 0
+    fi
+    if command -v knot_get_manifest_path >/dev/null; then
+      local a_manifest=""
+      if a_manifest="$(knot_get_manifest_path "$anchor_id")" && [ -f "$a_manifest" ]; then
+        local h
+        h="$(awk -F'"' '/"hostname":/ {print $4; exit}' "$a_manifest")"
+        if [ -n "$h" ] && { [ "$my_host" = "$h" ] || [ "${my_host%%.*}" = "$h" ]; }; then
+          return 0
+        fi
       fi
     fi
   fi
@@ -382,7 +417,9 @@ autologin_migrate_dm() {
 }
 
 autologin_anchor_status() {
-  local anchor_host="desktop"
+  local anchor_host=""
+  anchor_host="$(autologin_resolve_anchor_id)"
+  anchor_host="${anchor_host:-desktop}"
   local target_user
   target_user="$(autologin_detect_user)"
 
@@ -628,18 +665,22 @@ autologin_reconcile_all() {
     fi
   done
 
+  local anchor_id my_node_id
+  anchor_id="$(autologin_resolve_anchor_id)"
+  my_node_id="$(knot_detect_node_id)"
   local seen_nodes=()
   for ndir in "${nodes_dirs[@]}"; do
     for manifest in "$ndir/"*.json; do
       [ -e "$manifest" ] || continue
-      local id host
+      local id host role
       id="$(awk -F'"' '/"id":/ {print $4}' "$manifest")"
       host="$(awk -F'"' '/"hostname":/ {print $4}' "$manifest")"
+      role="$(awk -F'"' '/"role":/ {print $4}' "$manifest")"
       [ -n "$id" ] || continue
       if [[ " ${seen_nodes[*]:-} " =~ " ${id} " ]]; then continue; fi
       seen_nodes+=("$id")
 
-      if [ "$id" = "desktop" ] || [ "$host" = "$my_host" ] || [ "$id" = "$my_host" ]; then
+      if { [ -n "$anchor_id" ] && [ "$id" = "$anchor_id" ]; } || [ "$role" = "anchor" ] || [ "$id" = "$my_node_id" ] || [ "$host" = "$my_host" ] || [ "$id" = "$my_host" ]; then
         continue
       fi
 

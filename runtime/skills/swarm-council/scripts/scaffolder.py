@@ -14,40 +14,31 @@ import subprocess
 from datetime import datetime
 
 DOMAIN_PROFILES = {
-    "desktop": {
+    "anchor": {
         "title": "Mesh Anchor & Coordinator",
-        "hardware": "AMD RX 6600 XT, Intel Core i7 16-thread, 32GB RAM, Ultrawide Display",
+        "hardware": "Primary Linux workstation (Multi-core CPU, Desktop/Ultrawide Display)",
         "specialization": (
             "- Mesh Anchor & Coordinator role: verify anchor services, deskflow server, and update orchestrations.\n"
-            "- Multi-monitor / ultrawide display topology: test display boundaries, resolution scaling, and KVM edges.\n"
+            "- Multi-monitor / desktop display topology: test display boundaries, resolution scaling, and KVM edges.\n"
             "- Primary compiler & packaging pipelines: test PKGBUILD, makepkg, build artifacts, and systemd units."
         )
     },
-    "laptop": {
-        "title": "CUDA Compute & Roaming Strand",
-        "hardware": "NVIDIA RTX 3050 (4GB GDDR6 CUDA), Intel Core i5, 16GB RAM, Clamshell Display",
+    "compute-node": {
+        "title": "Compute & Roaming Strand",
+        "hardware": "Linux workstation / laptop (Discrete GPU or Multi-core Compute, Mobile/AC Power)",
         "specialization": (
-            "- Roaming strand between 'office' and 'home' swarms: test NetworkManager dispatcher script and roaming guard.\n"
-            "- Hardware acceleration: verify NVIDIA CUDA compute, driver bindings, and power management profiles.\n"
+            "- Roaming strand across configured swarms: test NetworkManager dispatcher script and roaming guard.\n"
+            "- Hardware acceleration: verify GPU compute, driver bindings, and power management profiles.\n"
             "- Battery & AC state transitions: audit suspend/resume triggers and SSH connectivity."
         )
     },
-    "rog-ally": {
-        "title": "Dual-Personality Handheld / Anchor",
-        "hardware": "AMD Ryzen Z1 Extreme, 16GB LPDDR5, 120Hz Handheld Display, Docked Station",
+    "handheld-node": {
+        "title": "Handheld & Dual-Role Strand",
+        "hardware": "Compact Linux handheld (Low-power APU, High-refresh Display, Dock/Gamepad Support)",
         "specialization": (
-            "- Dual personality: Anchor on 'office' swarm, Strand on 'home' mesh. Test multi-swarm profile switching.\n"
-            "- 120Hz display & refresh rates: verify Wayland frame rate, variable refresh (VRR), and KVM cursor smoothness.\n"
-            "- Docked vs handheld ergonomics: audit thermal modes, dock USB peripherals, and network reassignments."
-        )
-    },
-    "steamdeck": {
-        "title": "Gaming Handheld Strand",
-        "hardware": "AMD Van Gogh Zen2/RDNA2 APU, 16GB Unified LPDDR5, Handheld Display + Gamepad",
-        "specialization": (
-            "- Pure handheld gaming strand: test SteamOS / Arch Linux base integration and read-only root handling.\n"
-            "- Non-standard input: test gamepad mode vs desktop mode transitions, virtual keyboard, and Wayland scaling.\n"
-            "- Low-power APU & Vulkan/RADV: evaluate lightweight resource footprint and memory constraints."
+            "- Portable & docked multi-swarm switching: test anchor/strand profile switching and read-only root handling.\n"
+            "- High-refresh display & non-standard input: verify Wayland scaling, VRR, virtual keyboard, and KVM smoothness.\n"
+            "- Resource footprint & docking transitions: audit thermal/power modes, dock peripherals, and network reassignments."
         )
     }
 }
@@ -241,7 +232,7 @@ def scaffold_prompt(node, base_prompt, assigned_chunks, run_id, discussion_url, 
 
 ## 1. Operational Directives
 - **Mode**: Autonomous Verification Mode.
-- **Autonomy**: Execute inspection tools directly (`view_file`, `grep_search`, `run_command`) and complete your assigned verifications autonomously without pausing for interactive manual confirmation.
+- **Autonomy**: Execute inspection tools directly (`read_file`, `run_command`, `grep`) and complete your assigned verifications autonomously without pausing for interactive manual confirmation.
 - **Engineering Integrity**: Adhere strictly to the PSL Gold Standard in AGENTS.md (Rule 1 zero error swallowing with `set -euo pipefail`, Rule 2 test honesty). Report all unhandled errors transparently.
 
 ---

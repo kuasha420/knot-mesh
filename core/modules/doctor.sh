@@ -364,7 +364,7 @@ doctor_check_local() {
     fi
     if command -v curl >/dev/null; then
       local probe_out=""
-      if probe_out="$(curl -kfsSL --max-time 3 "https://${hub_addr}:${h_port}/health" 2>&1)"; then
+      if probe_out="$(knot_curl_hub -fsSL --max-time 3 "https://${hub_addr}:${h_port}/health" 2>&1)"; then
         doc_ok "Anchor Knot Hub (https://${hub_addr}:${h_port}/health) is reachable"
       else
         doc_info "Anchor Knot Hub (https://${hub_addr}:${h_port}/health) outbound probe: $probe_out"

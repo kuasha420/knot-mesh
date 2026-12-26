@@ -58,6 +58,67 @@ shutdown_parse_delay() {
   echo "now"
 }
 
+shutdown_resolve_anchor_id() {
+  local active_swarm
+  active_swarm="$(knot_get_active_swarm)"
+  local anchor_id=""
+  if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
+    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
+    if knot_load_swarm_profile "$active_swarm"; then
+      anchor_id="${ANCHOR_ID:-}"
+    fi
+  fi
+  local nodes_dir=""
+  if nodes_dir="$(knot_get_nodes_dir)" && [ -d "$nodes_dir" ]; then
+    if [ -z "$anchor_id" ] || [ ! -f "$nodes_dir/${anchor_id}.json" ]; then
+      for mf in "$nodes_dir/"*.json; do
+        [ -e "$mf" ] || continue
+        if grep -qE '"role"[[:space:]]*:[[:space:]]*"anchor"' "$mf"; then
+          local mid
+          mid="$(awk -F'"' '/"id":/ {print $4; exit}' "$mf")"
+          if [ -n "$mid" ]; then
+            anchor_id="$mid"
+            break
+          fi
+        fi
+      done
+    fi
+  fi
+  echo "$anchor_id"
+}
+
+shutdown_is_local_anchor() {
+  local my_host my_node_id
+  my_host="$(knot_detect_hostname)"
+  my_node_id="$(knot_detect_node_id)"
+  local anchor_id
+  anchor_id="$(shutdown_resolve_anchor_id)"
+  if [ -n "$anchor_id" ]; then
+    if [ "$my_node_id" = "$anchor_id" ] || [ "$my_host" = "$anchor_id" ]; then
+      return 0
+    fi
+    local a_manifest=""
+    if a_manifest="$(knot_get_manifest_path "$anchor_id")" && [ -f "$a_manifest" ]; then
+      local h
+      h="$(awk -F'"' '/"hostname":/ {print $4; exit}' "$a_manifest")"
+      if [ -n "$h" ] && { [ "$my_host" = "$h" ] || [ "${my_host%%.*}" = "$h" ]; }; then
+        return 0
+      fi
+    fi
+  fi
+  local active_swarm
+  active_swarm="$(knot_get_active_swarm)"
+  if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
+    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
+    if knot_load_swarm_profile "$active_swarm"; then
+      if [ -n "${ANCHOR_HOST:-}" ] && { [ "$my_host" = "$ANCHOR_HOST" ] || [ "${my_host%%.*}" = "${ANCHOR_HOST%%.*}" ]; }; then
+        return 0
+      fi
+    fi
+  fi
+  return 1
+}
+
 shutdown_stop_local_services() {
   knot_log_info "Gracefully stopping local Knot services on $(knot_detect_hostname)..."
 
@@ -76,29 +137,7 @@ shutdown_stop_local_services() {
   fi
 
   # 3. If this host is Anchor, gracefully stop Hub and persistence databases
-  local my_host
-  my_host="$(knot_detect_hostname)"
-  local anchor_host=""
-  local active_swarm
-  active_swarm="$(knot_get_active_swarm)"
-  if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
-    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
-    if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
-      # shellcheck disable=SC1090
-      source "/etc/knot/swarms.d/${active_swarm}.conf"
-      anchor_host="${ANCHOR_HOST:-$ANCHOR_ID}"
-    fi
-  fi
-  if [ -z "$anchor_host" ]; then
-    local a_manifest=""
-    if a_manifest="$(knot_get_manifest_path "desktop")"; then
-      local h
-      h="$(awk -F'"' '/"hostname":/ {print $4}' "$a_manifest")"
-      if [ -n "$h" ]; then anchor_host="$h"; fi
-    fi
-  fi
-
-  if [ -n "$anchor_host" ] && [ "$my_host" = "$anchor_host" ]; then
+  if shutdown_is_local_anchor; then
     if systemctl --user is-active --quiet knot-hub.service; then
       knot_log_info "Stopping knot-hub.service..."
       systemctl --user stop knot-hub.service || knot_log_warn "Failed to stop knot-hub.service"
@@ -111,29 +150,7 @@ shutdown_stop_local_services() {
 
 shutdown_resume_local_services() {
   knot_log_info "Resuming local Knot services on $(knot_detect_hostname)..."
-  local my_host
-  my_host="$(knot_detect_hostname)"
-  local anchor_host=""
-  local active_swarm
-  active_swarm="$(knot_get_active_swarm)"
-  if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
-    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
-    if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
-      # shellcheck disable=SC1090
-      source "/etc/knot/swarms.d/${active_swarm}.conf"
-      anchor_host="${ANCHOR_HOST:-$ANCHOR_ID}"
-    fi
-  fi
-  if [ -z "$anchor_host" ]; then
-    local a_manifest=""
-    if a_manifest="$(knot_get_manifest_path "desktop")"; then
-      local h
-      h="$(awk -F'"' '/"hostname":/ {print $4}' "$a_manifest")"
-      if [ -n "$h" ]; then anchor_host="$h"; fi
-    fi
-  fi
-
-  if [ -n "$anchor_host" ] && [ "$my_host" = "$anchor_host" ]; then
+  if shutdown_is_local_anchor; then
     local start_err=""
     if ! start_err="$(systemctl --user start knot-hub.service 2>&1)"; then
       knot_log_warn "Notice: failed to start knot-hub.service: $start_err"
@@ -252,16 +269,15 @@ shutdown_exec_all() {
   local strands=()
   local anchor=""
 
-  local anchor_id="desktop"
+  local anchor_id
+  anchor_id="$(shutdown_resolve_anchor_id)"
   local anchor_host=""
   local active_swarm
   active_swarm="$(knot_get_active_swarm)"
   if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
     local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
-    if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
-      # shellcheck disable=SC1090
-      source "/etc/knot/swarms.d/${active_swarm}.conf"
-      anchor_id="${ANCHOR_ID:-desktop}"
+    if knot_load_swarm_profile "$active_swarm"; then
+      anchor_id="${anchor_id:-${ANCHOR_ID:-}}"
       anchor_host="${ANCHOR_HOST:-$anchor_id}"
     fi
   fi
@@ -284,14 +300,15 @@ shutdown_exec_all() {
   for ndir in "${nodes_dirs[@]}"; do
     for manifest in "$ndir/"*.json; do
       [ -e "$manifest" ] || continue
-      local id host
+      local id host role
       id="$(awk -F'"' '/"id":/ {print $4}' "$manifest")"
       host="$(awk -F'"' '/"hostname":/ {print $4}' "$manifest")"
+      role="$(awk -F'"' '/"role":/ {print $4}' "$manifest")"
       [ -n "$id" ] || continue
       if [[ " ${seen_nodes[*]:-} " =~ " ${id} " ]]; then continue; fi
       seen_nodes+=("$id")
 
-      if [ "$id" = "$anchor_id" ] || [ -n "$anchor_host" ] && [ "$host" = "$anchor_host" ]; then
+      if [ "$role" = "anchor" ] || { [ -n "$anchor_id" ] && [ "$id" = "$anchor_id" ]; } || { [ -n "$anchor_host" ] && [ "$host" = "$anchor_host" ]; }; then
         anchor="$id"
       else
         strands+=("$id")

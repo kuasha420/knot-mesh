@@ -78,7 +78,7 @@ JSON_EOF
 cat << JSON_EOF > "$HOME/.config/knot/swarms/test-office/nodes/laptop.json"
 {
   "id": "laptop",
-  "hostname": "devbox.local",
+  "hostname": "compute-node.local",
   "role": "strand",
   "user": "psl"
 }
@@ -158,7 +158,7 @@ with tempfile.TemporaryDirectory() as td:
     with open(os.path.join(nodes_dir, "rog-ally.json"), "w") as f:
         json.dump({"id": "rog-ally", "hostname": "rog-ally"}, f)
     with open(os.path.join(nodes_dir, "laptop.json"), "w") as f:
-        json.dump({"id": "laptop", "hostname": "devbox"}, f)
+        json.dump({"id": "laptop", "hostname": "compute-node"}, f)
 
     topology = {
         "anchor": "rog-ally",
@@ -175,8 +175,8 @@ with tempfile.TemporaryDirectory() as td:
 
     conf = compile_deskflow(topo_path, nodes_dir, "unlocked")
     assert "rog-ally:" in conf
-    assert "devbox:" in conf
-    assert "right(0,100) = devbox(0,100)" in conf
+    assert "compute-node:" in conf
+    assert "right(0,100) = compute-node(0,100)" in conf
     assert "left(0,100) = rog-ally(0,100)" in conf
     print("  -> Deskflow Server configuration with rog-ally Anchor: OK")
 PYEOF

@@ -149,8 +149,10 @@ topology_align_internal() {
   home="$(knot_detect_user_home)"
   local active_swarm
   active_swarm="$(knot_get_active_swarm)"
-  local my_host
+  local my_host my_node_id my_host_short
   my_host="$(knot_detect_hostname)"
+  my_node_id="$(knot_detect_node_id)"
+  my_host_short="${my_host%%.*}"
 
   knot_log_info "Probing and aligning local internal display placement..."
 
@@ -160,27 +162,45 @@ topology_align_internal() {
     knot_log_warn "kscreen-doctor not found; manual display configuration required."
   fi
 
-  # Update node manifest and recompile Deskflow
+  # Update local node manifest dynamically from active swarm nodes/*.json and recompile Deskflow
   if [ -x "$KNOT_ROOT/core/installer/display.sh" ]; then
     local fresh_disp="" disp_rc=0
     if fresh_disp="$("$KNOT_ROOT/core/installer/display.sh" --json)"; then
-      if [ -n "$fresh_disp" ]; then
-        for target_mf in "$home/.config/knot/swarms/${active_swarm}/nodes/${my_host}.json" "$home/.config/knot/swarms/${active_swarm}/nodes/rog-ally.json"; do
-          if [ -f "$target_mf" ]; then
+      local nodes_dir=""
+      if ! nodes_dir="$(knot_get_nodes_dir)" || [ ! -d "$nodes_dir" ]; then
+        nodes_dir="$home/.config/knot/swarms/${active_swarm}/nodes"
+      fi
+      if [ -n "$fresh_disp" ] && [ -d "$nodes_dir" ]; then
+        local matched_manifests=()
+        for candidate_mf in "$nodes_dir/"*.json; do
+          [ -f "$candidate_mf" ] || continue
+          local c_base c_id c_host
+          c_base="$(basename "$candidate_mf" .json)"
+          c_id="$(awk -F'"' '/"id":/ {print $4; exit}' "$candidate_mf")"
+          c_host="$(awk -F'"' '/"hostname":/ {print $4; exit}' "$candidate_mf")"
+          if [ "$c_base" = "$my_node_id" ] || [ "$c_base" = "$my_host" ] || [ "$c_base" = "$my_host_short" ] || \
+             [ "$c_id" = "$my_node_id" ] || [ "$c_id" = "$my_host" ] || [ "$c_id" = "$my_host_short" ] || \
+             [ "$c_host" = "$my_host" ] || [ "$c_host" = "$my_host_short" ]; then
+            matched_manifests+=("$candidate_mf")
+          fi
+        done
+        if [ "${#matched_manifests[@]}" -gt 0 ]; then
+          for target_mf in "${matched_manifests[@]}"; do
             local py_err="" py_rc=0
-            py_err="$(python3 -c "
+            py_err="$(python3 -c '
 import json, sys
-with open('$target_mf', 'r') as f:
+mf_path, disp_raw = sys.argv[1], sys.argv[2]
+with open(mf_path, "r", encoding="utf-8") as f:
     d = json.load(f)
-d['display'] = json.loads('''$fresh_disp''')
-with open('$target_mf', 'w') as f:
+d["display"] = json.loads(disp_raw)
+with open(mf_path, "w", encoding="utf-8") as f:
     json.dump(d, f, indent=2)
-" 2>&1)" || py_rc=$?
+' "$target_mf" "$fresh_disp" 2>&1)" || py_rc=$?
             if [ $py_rc -ne 0 ]; then
               knot_log_warn "Notice: Failed to update display manifest $target_mf ($py_rc): $py_err"
             fi
-          fi
-        done
+          done
+        fi
       fi
     else
       disp_rc=$?
