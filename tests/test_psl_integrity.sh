@@ -140,13 +140,21 @@ check_syntax() {
   fi
 }
 
-for sf in "$KNOT_ROOT/install.sh" "$KNOT_ROOT/bin"/*; do
+for sf in "$KNOT_ROOT/install.sh" "$KNOT_ROOT/PKGBUILD" "$KNOT_ROOT/bin"/*; do
   check_syntax "$sf"
 done
 
 while IFS= read -r sf; do
   check_syntax "$sf"
 done < <(find "$KNOT_ROOT/core" "$KNOT_ROOT/runtime" "$KNOT_ROOT/tests" -type f -name "*.sh")
+
+# Validate embedded standalone guard runner heredoc syntax
+guard_heredoc_err=""
+if ! guard_heredoc_err="$(sed -n '/cat << .SCRIPT_EOF. | sudo tee \/usr\/local\/bin\/knot-guard/,/SCRIPT_EOF/p' "$KNOT_ROOT/core/modules/guard.sh" | sed '1d;$d' | bash -n 2>&1)"; then
+  echo -e "  \033[1;31mFAIL: Syntax error in guard.sh embedded runner heredoc:\033[0m"
+  echo "    $guard_heredoc_err"
+  audit3_failures=$((audit3_failures + 1))
+fi
 
 if [ $audit3_failures -eq 0 ]; then
   echo -e "  \033[1;32m✓ Shell Syntax Verified: 100% of shell scripts passed syntax inspection.\033[0m"

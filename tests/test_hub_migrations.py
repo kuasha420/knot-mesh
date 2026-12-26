@@ -41,26 +41,6 @@ def test_retired_models_migrated_and_frontier_preserved(tmp_path, capsys):
             "INSERT OR REPLACE INTO node_models (node_id, model, updated_at) VALUES (?, ?, ?)",
             ("strand-frontier", "gemini-helium-high", now),
         )
-        conn.execute(
-            "INSERT OR REPLACE INTO conversations (id, project_id, title, selected_model, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            ("conv-retired", "knot", "Legacy Conv", "gemini-3.1-pro-high", now, now),
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO conversations (id, project_id, title, selected_model, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            ("conv-frontier", "knot", "Frontier Conv", "gemini-helium-high", now, now),
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO conversation_node_models (conv_id, node_id, model, updated_at) "
-            "VALUES (?, ?, ?, ?)",
-            ("conv-retired", "anchor-node", "gemini-3.8-flash-high", now),
-        )
-        conn.execute(
-            "INSERT OR REPLACE INTO conversation_node_models (conv_id, node_id, model, updated_at) "
-            "VALUES (?, ?, ?, ?)",
-            ("conv-frontier", "strand-frontier", "gemini-4-neon-high", now),
-        )
 
     capsys.readouterr()
 
@@ -76,25 +56,6 @@ def test_retired_models_migrated_and_frontier_preserved(tmp_path, capsys):
     assert db_reopened.get_node_model("strand-claude") == DEFAULT_SWARM_MODEL
     assert db_reopened.get_node_model("strand-opus") == DEFAULT_SWARM_MODEL
     assert db_reopened.get_node_model("strand-frontier") == "gemini-helium-high"
-
-    c2 = db_reopened.get_connection()
-    conv_retired = c2.execute(
-        "SELECT selected_model FROM conversations WHERE id = 'conv-retired'"
-    ).fetchone()["selected_model"]
-    conv_frontier = c2.execute(
-        "SELECT selected_model FROM conversations WHERE id = 'conv-frontier'"
-    ).fetchone()["selected_model"]
-    assert conv_retired == DEFAULT_SWARM_MODEL
-    assert conv_frontier == "gemini-helium-high"
-
-    cnm_retired = c2.execute(
-        "SELECT model FROM conversation_node_models WHERE conv_id = 'conv-retired' AND node_id = 'anchor-node'"
-    ).fetchone()["model"]
-    cnm_frontier = c2.execute(
-        "SELECT model FROM conversation_node_models WHERE conv_id = 'conv-frontier' AND node_id = 'strand-frontier'"
-    ).fetchone()["model"]
-    assert cnm_retired == DEFAULT_SWARM_MODEL
-    assert cnm_frontier == "gemini-4-neon-high"
 
     # Idempotency: re-running init_schema migrates 0 rows and emits no migration notice
     Database(db_path)

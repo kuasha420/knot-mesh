@@ -94,7 +94,7 @@ def test_topology_constraint_extraction():
     assert ("desktop", "steamdeck") in direct
 
 
-def test_topological_collision_avoidance_rog_ally_steamdeck():
+def test_topological_collision_avoidance_rog_ally_steamdeck(tmp_path):
     """Co-edge nodes (e.g. rog-ally and steamdeck on bottom edge) must have distinct hues."""
     mock_topology = {
         "anchor": "desktop",
@@ -118,25 +118,18 @@ def test_topological_collision_avoidance_rog_ally_steamdeck():
     d_raw = hue_distance(palette["rog-ally"].hue, palette["steamdeck"].hue)
     assert d_raw >= 30.0
 
-    # With co-edge constraints, separation must be >= 60°
-    co_edge_pairs = {("rog-ally", "steamdeck"), ("steamdeck", "rog-ally")}
-    # Test directly with custom topology
-    tmp_top = "/tmp/test_top.json"
+    # With co-edge constraints, separation must be >= 65°
     import json
-    with open(tmp_top, "w") as f:
-        json.dump(mock_topology, f)
-    try:
-        palette_top = resolve_swarm_palette(
-            swarm_id="nonexistent_test",
-            node_ids=["desktop", "laptop", "rog-ally", "steamdeck"],
-            topology_path=tmp_top,
-            min_co_edge_delta=65.0
-        )
-        d_co_edge = hue_distance(palette_top["rog-ally"].hue, palette_top["steamdeck"].hue)
-        assert d_co_edge >= 65.0
-    finally:
-        if os.path.exists(tmp_top):
-            os.remove(tmp_top)
+    tmp_top = tmp_path / "test_top.json"
+    tmp_top.write_text(json.dumps(mock_topology), encoding="utf-8")
+    palette_top = resolve_swarm_palette(
+        swarm_id="nonexistent_test",
+        node_ids=["desktop", "laptop", "rog-ally", "steamdeck"],
+        topology_path=str(tmp_top),
+        min_co_edge_delta=65.0
+    )
+    d_co_edge = hue_distance(palette_top["rog-ally"].hue, palette_top["steamdeck"].hue)
+    assert d_co_edge >= 65.0
 
 
 def test_swarm_scaling_no_deadlock():

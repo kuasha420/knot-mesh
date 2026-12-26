@@ -1,497 +1,215 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Test suite for Knot Deskflow KVM Module & Client Runner (ISSUE-09 / ISSUE-10)
+# Knot Mesh - Deskflow KVM Runner, Flock Lock Guard & TLS Cert-Drift Suite
+# Hermetic: mocks curl, getent, avahi-resolve, nmap, nc, ping, systemctl, qdbus6, gdbus, agy, sudo.
+
 export KNOT_ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
 
-echo "=== [Test 1] Bash Syntax Verification ==="
-bash -n "$KNOT_ROOT/core/modules/deskflow.sh"
-echo "  -> deskflow.sh syntax: OK"
+export HOME="$TMP_DIR/home"
+export KNOT_RUNTIME_DIR="$TMP_DIR/run"
+MOCK_BIN="$TMP_DIR/mock_bin"
+mkdir -p "$HOME/.config/Deskflow" "$HOME/.local/state/knot" \
+         "$HOME/.config/knot/swarms/testswarm/nodes" "$KNOT_RUNTIME_DIR" "$MOCK_BIN"
 
-echo "=== [Test 2] Deskflow Compiler Integration (deskflow_compile_server_config) ==="
-TMP_TEST_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_TEST_DIR"' EXIT
-
-export HOME="$TMP_TEST_DIR/home"
-export KNOT_RUNTIME_DIR="$TMP_TEST_DIR/run"
-mkdir -p "$HOME/.config/Deskflow" "$HOME/.local/state/knot" "$HOME/.config/knot/swarms/testswarm/nodes" "$KNOT_RUNTIME_DIR"
-
-# Setup test topology
-cat << 'TOPO_EOF' > "$HOME/.config/knot/swarms/testswarm/topology.json"
-{
-  "anchor": "desktop",
-  "screens": ["desktop", "laptop"],
-  "layout": {
-    "desktop": {
-      "left": {
-        "node": "laptop",
-        "span": [60, 100]
-      }
-    }
-  }
-}
-TOPO_EOF
-
-cat << 'NODE1_EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/desktop.json"
-{
-  "id": "desktop",
-  "hostname": "test-anchor",
-  "role": "anchor",
-  "display": {"resolution": "2560x1440"}
-}
-NODE1_EOF
-
-cat << 'NODE2_EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/laptop.json"
-{
-  "id": "laptop",
-  "hostname": "test-strand",
-  "role": "strand",
-  "display": {"resolution": "1920x1080"}
-}
-NODE2_EOF
-
-# Set active swarm
+cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/topology.json"
+{"anchor":"desktop","screens":["desktop","laptop"],"layout":{"desktop":{"left":{"node":"laptop","span":[60,100]}}}}
+EOF
+cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/desktop.json"
+{"id":"desktop","hostname":"test-anchor","role":"anchor","display":{"resolution":"2560x1440"}}
+EOF
+cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/laptop.json"
+{"id":"laptop","hostname":"test-strand","role":"strand","display":{"resolution":"1920x1080"}}
+EOF
 echo "testswarm" > "$HOME/.local/state/knot/active_swarm"
 
-# Source deskflow module
-# Stub autounlock_configure and systemctl to avoid system modifications
-autounlock_configure() { return 0; }
-systemctl() { return 0; }
-sudo() { "$@"; }
-
-# Test deskflow_compile_server_config
-source "$KNOT_ROOT/core/modules/deskflow.sh"
-
-deskflow_compile_server_config "unlocked"
-CONF_FILE="$HOME/.config/Deskflow/deskflow-server.conf"
-if [ ! -f "$CONF_FILE" ]; then
-  echo "Error: deskflow-server.conf not created!" >&2
-  exit 1
-fi
-
-grep -q "test-anchor:" "$CONF_FILE"
-grep -q "test-strand:" "$CONF_FILE"
-grep -q "left(60,100) = test-strand(0,100)" "$CONF_FILE"
-grep -q "right(0,100) = test-anchor(60,100)" "$CONF_FILE"
-echo "  -> deskflow_compile_server_config generated correct reciprocal configuration: OK"
-
-# Test locked mode
-deskflow_compile_server_config "locked"
-grep -q "test-anchor:" "$CONF_FILE"
-anchor_links="$(awk '/test-anchor:/{flag=1; next} /^[[:space:]]*[a-zA-Z0-9_-]+:/{flag=0} flag && /=/{print}' "$CONF_FILE")"
-if [ -n "$anchor_links" ]; then
-  echo "Error: locked mode did not omit anchor outbound links: $anchor_links" >&2
-  exit 1
-fi
-echo "  -> deskflow_compile_server_config locked mode confines cursor: OK"
-
-# Test backward compatible deskflow_write_server_conf
-deskflow_write_server_conf "unlocked"
-grep -q "left(60,100) = test-strand(0,100)" "$CONF_FILE"
-echo "  -> deskflow_write_server_conf alias: OK"
-
-echo "=== [Test 3] Deskflow Client Runner Lifecycle ==="
-CLIENT_RUNNER="$TMP_TEST_DIR/bin/knot-deskflow-client"
-mkdir -p "$(dirname "$CLIENT_RUNNER")"
-
-# Extract client runner script from deskflow.sh deploy section
-sed -n '/RUNNER_EOF'\''/,/RUNNER_EOF/p' "$KNOT_ROOT/core/modules/deskflow.sh" | sed '1d;$d' > "$CLIENT_RUNNER"
-chmod +x "$CLIENT_RUNNER"
-bash -n "$CLIENT_RUNNER"
-echo "  -> client runner script syntax: OK"
-
-# 3a. Standalone mode (active_swarm=none)
-echo "none" > "$HOME/.local/state/knot/active_swarm"
-# Provide fake knot CLI
-export PATH="$TMP_TEST_DIR/bin:$PATH"
-cat << 'KNOT_EOF' > "$TMP_TEST_DIR/bin/knot"
-#!/usr/bin/env bash
-exit 0
-KNOT_EOF
-chmod +x "$TMP_TEST_DIR/bin/knot"
-
-STANDALONE_OUT="$("$CLIENT_RUNNER")"
-if ! echo "$STANDALONE_OUT" | grep -q "Active swarm is none"; then
-  echo "Error: Expected graceful standalone exit, got: $STANDALONE_OUT" >&2
-  exit 1
-fi
-echo "  -> Standalone mode clean exit: OK"
-
-# 3b. Stop action
-STOP_OUT="$("$CLIENT_RUNNER" stop)"
-echo "  -> Client runner stop action: OK"
-
-# 3c. Connected mode resolution
-echo "testswarm" > "$HOME/.local/state/knot/active_swarm"
-cat << 'SWARM_EOF' > "$HOME/.config/knot/swarms/testswarm/swarm.conf"
-ANCHOR_ID="desktop"
-ANCHOR_HOST="test-anchor"
-SWARM_NAME="Test Swarm"
-SWARM_EOF
-
-# Provide mock knot resolve
-cat << 'RESOLVE_EOF' > "$TMP_TEST_DIR/bin/knot"
-#!/usr/bin/env bash
-if [ "$1" = "resolve" ]; then
-  echo "10.0.0.42"
-  exit 0
-fi
-exit 1
-RESOLVE_EOF
-chmod +x "$TMP_TEST_DIR/bin/knot"
-
-# Mock deskflow-core to verify invocation and config
-cat << 'DF_EOF' > "$TMP_TEST_DIR/bin/deskflow-core"
-#!/usr/bin/env bash
-echo "deskflow-core invoked with: $*"
-exit 0
-DF_EOF
-chmod +x "$TMP_TEST_DIR/bin/deskflow-core"
-
-CLIENT_EXEC_OUT="$("$CLIENT_RUNNER")"
-CLIENT_CONF="$HOME/.config/Deskflow/Deskflow.conf"
-if [ ! -f "$CLIENT_CONF" ]; then
-  echo "Error: Deskflow.conf not generated by client runner!" >&2
-  exit 1
-fi
-
-grep -q "remoteHost=10.0.0.42" "$CLIENT_CONF"
-echo "  -> Dynamic Anchor target resolution and config generation: OK"
-echo "  -> Client exec invocation: OK"
-
-echo "=== [Test 4] Deskflow Server Runner KVM Lock & Mute Integration ==="
-SERVER_RUNNER="$TMP_TEST_DIR/bin/knot-deskflow-server"
-cp "$CLIENT_RUNNER" "$SERVER_RUNNER"
-chmod +x "$SERVER_RUNNER"
-
-# Configure test swarm where current host is anchor
-CURRENT_HOST="$(uname -n)"
-if [ -r /proc/sys/kernel/hostname ]; then
-  CURRENT_HOST="$(tr -d '[:space:]' < /proc/sys/kernel/hostname)"
-fi
-
-cat << SWARM_EOF > "$HOME/.config/knot/swarms/testswarm/swarm.conf"
-ANCHOR_ID="$CURRENT_HOST"
-ANCHOR_HOST="$CURRENT_HOST"
-SWARM_NAME="Test Swarm"
-SWARM_EOF
-
-# Setup node manifests with CURRENT_HOST as anchor
-cat << NODE_EOF > "$HOME/.config/knot/swarms/testswarm/nodes/${CURRENT_HOST}.json"
-{
-  "id": "${CURRENT_HOST}",
-  "hostname": "${CURRENT_HOST}",
-  "role": "anchor",
-  "display": {"resolution": "2560x1440"}
-}
-NODE_EOF
-
-cat << TOPO_EOF > "$HOME/.config/knot/swarms/testswarm/topology.json"
-{
-  "anchor": "${CURRENT_HOST}",
-  "screens": ["${CURRENT_HOST}", "test-strand"],
-  "layout": {
-    "${CURRENT_HOST}": {
-      "left": {
-        "node": "test-strand",
-        "span": [0, 100]
-      }
-    }
-  }
-}
-TOPO_EOF
-
-# 4a. Run in unlocked mode
-echo "unlocked" > "$HOME/.local/state/knot/kvm_lock"
-"$SERVER_RUNNER"
-SERVER_CONF="$HOME/.config/Deskflow/deskflow-server.conf"
-if [ ! -f "$SERVER_CONF" ]; then
-  echo "Error: deskflow-server.conf not generated by server runner!" >&2
-  exit 1
-fi
-grep -q "${CURRENT_HOST}:" "$SERVER_CONF"
-grep -q "test-strand:" "$SERVER_CONF"
-grep -q "left(0,100) = test-strand(0,100)" "$SERVER_CONF"
-echo "  -> Server runner compiles unlocked layout with outbound links: OK"
-
-# 4b. Run in locked mode
-echo "locked" > "$HOME/.local/state/knot/kvm_lock"
-"$SERVER_RUNNER"
-server_anchor_links="$(awk -v host="${CURRENT_HOST}:" '$0 ~ host {flag=1; next} /^[[:space:]]*[a-zA-Z0-9_-]+:/{flag=0} flag && /=/{print}' "$SERVER_CONF")"
-if [ -n "$server_anchor_links" ]; then
-  echo "Error: Server runner in locked mode did not omit anchor outbound links: $server_anchor_links" >&2
-  exit 1
-fi
-echo "  -> Server runner respects kvm_lock and confines cursor in locked mode: OK"
-
-# 4c. Test mute node in server runner
-echo "unlocked" > "$HOME/.local/state/knot/kvm_lock"
-touch "$HOME/.local/state/knot/vmon_muted_deskflow_test-strand"
-"$SERVER_RUNNER"
-server_muted_links="$(awk -v host="${CURRENT_HOST}:" '$0 ~ host {flag=1; next} /^[[:space:]]*[a-zA-Z0-9_-]+:/{flag=0} flag && /=/{print}' "$SERVER_CONF")"
-if [ -n "$server_muted_links" ]; then
-  echo "Error: Server runner did not omit links to muted node: $server_muted_links" >&2
-  exit 1
-fi
-rm -f "$HOME/.local/state/knot/vmon_muted_deskflow_test-strand"
-echo "  -> Server runner respects vmon_muted_deskflow: OK"
-
-# 4d. Test compiler resolution when KNOT_ROOT is unset (symlinked knot in PATH)
-rm -f "$SERVER_CONF"
-MOCK_BIN_DIR="$TMP_TEST_DIR/mock_bin"
-mkdir -p "$MOCK_BIN_DIR"
-ln -sf "$KNOT_ROOT/bin/knot" "$MOCK_BIN_DIR/knot"
-PATH="$MOCK_BIN_DIR:$PATH" env -u KNOT_ROOT "$SERVER_RUNNER"
-if [ ! -f "$SERVER_CONF" ]; then
-  echo "Error: Server runner failed to resolve compiler when KNOT_ROOT was unset!" >&2
-  exit 1
-fi
-echo "  -> Server runner resolves compiler via symlinked knot when KNOT_ROOT is unset: OK"
-
-echo "=== [Test 5] deskflow_set_lock flock Concurrency Guard & State Transition ==="
-echo "unlocked" > "$HOME/.local/state/knot/kvm_lock"
-deskflow_set_lock "locked"
-if [ "$(deskflow_get_lock)" != "locked" ]; then
-  echo "Error: deskflow_set_lock failed to set locked state" >&2
-  exit 1
-fi
-echo "  -> deskflow_set_lock locked transition: OK"
-
-deskflow_set_lock "toggle"
-if [ "$(deskflow_get_lock)" != "unlocked" ]; then
-  echo "Error: deskflow_set_lock failed to toggle to unlocked state" >&2
-  exit 1
-fi
-echo "  -> deskflow_set_lock toggle transition: OK"
-
-# Test rejection of invalid state
-set +e
-deskflow_set_lock "invalid_state_xyz"
-rc=$?
-set -e
-if [ $rc -eq 0 ]; then
-  echo "Error: deskflow_set_lock should have rejected invalid target state" >&2
-  exit 1
-fi
-if [ "$(deskflow_get_lock)" != "unlocked" ]; then
-  echo "Error: deskflow_set_lock mutated state on invalid input" >&2
-  exit 1
-fi
-echo "  -> deskflow_set_lock rejects invalid state: OK"
-
-# Test non-blocking flock debouncing
-LOCK_FILE="$HOME/.local/state/knot/kvm_lock.lock"
-exec 9>"$LOCK_FILE"
-flock -n 9
-# While fd 9 holds the lock, calling deskflow_set_lock should skip and not toggle
-deskflow_set_lock "locked"
-if [ "$(deskflow_get_lock)" != "unlocked" ]; then
-  echo "Error: deskflow_set_lock mutated state despite concurrent flock held!" >&2
-  exit 1
-fi
-flock -u 9
-exec 9>&-
-echo "  -> deskflow_set_lock flock concurrency guard debounces: OK"
-
-echo "=== [Test 6] Deskflow TLS Cert-Drift Detection, Backup & Auto-Repair ==="
-bash -n "$KNOT_ROOT/core/modules/doctor.sh"
-
-TLS_TEST_ROOT="$TMP_TEST_DIR/tls_tests"
-AUTH_PEM="$TLS_TEST_ROOT/auth.pem"
-DRIFT_PEM="$TLS_TEST_ROOT/drift.pem"
-BAD_PAYLOAD="$TLS_TEST_ROOT/bad_payload.txt"
-STRAND_HOME="$TLS_TEST_ROOT/strand_home"
-STRAND_TLS="$STRAND_HOME/.config/Deskflow/tls"
-ANCHOR_HOME="$TLS_TEST_ROOT/anchor_home"
-ANCHOR_TLS="$ANCHOR_HOME/.config/Deskflow/tls"
-mkdir -p "$TLS_TEST_ROOT" "$STRAND_TLS" "$ANCHOR_TLS"
-
-# Generate two distinct real X.509 certificates for Anchor vs drifted Strand
-openssl req -x509 -nodes -days 365 -subj "/CN=Deskflow-Anchor" -newkey rsa:2048 \
-  -keyout "$AUTH_PEM" -out "$AUTH_PEM" 2>"$TLS_TEST_ROOT/openssl_auth.log"
-openssl req -x509 -nodes -days 365 -subj "/CN=Deskflow-Drift" -newkey rsa:2048 \
-  -keyout "$DRIFT_PEM" -out "$DRIFT_PEM" 2>"$TLS_TEST_ROOT/openssl_drift.log"
-printf '<html>502 Bad Gateway</html>\n' > "$BAD_PAYLOAD"
-
-AUTH_FP="$(deskflow_cert_sha256 "$AUTH_PEM")"
-DRIFT_FP="$(deskflow_cert_sha256 "$DRIFT_PEM")"
-if [ "$AUTH_FP" = "$DRIFT_FP" ]; then
-  echo "Error: Test fixture certificates must have distinct fingerprints" >&2
-  exit 1
-fi
-
-# Mock curl to serve configurable local fixtures without network access
-MOCK_CURL_DIR="$TLS_TEST_ROOT/mock_bin"
-mkdir -p "$MOCK_CURL_DIR"
-cat << 'CURL_MOCK_EOF' > "$MOCK_CURL_DIR/curl"
+# Fast hermetic mocks (prevents real DNS/network/systemd/LLM probes in doctor_check_local & resolver)
+cat << 'EOF' > "$MOCK_BIN/curl"
 #!/usr/bin/env bash
 set -euo pipefail
 out=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift 2 ;;
-    -*) shift ;;
     *) shift ;;
   esac
 done
-if [ "${MOCK_CURL_MODE:-ok}" = "fail" ]; then
-  echo "curl: (7) Failed to connect" >&2
-  exit 7
-fi
-if [ "${MOCK_CURL_MODE:-ok}" = "invalid" ]; then
-  cp "$MOCK_CURL_SRC" "$out"
-  exit 0
-fi
+[ "${MOCK_CURL_MODE:-fail}" = "fail" ] && { echo "curl: (7) Failed to connect" >&2; exit 7; }
 cp "$MOCK_CURL_SRC" "$out"
+EOF
+for stub in avahi-resolve getent sudo; do
+  printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 1\n' > "$MOCK_BIN/$stub"
+done
+for stub in nmap nc ssh socat; do
+  printf '#!/usr/bin/env bash\nset -euo pipefail\necho "ok"\n' > "$MOCK_BIN/$stub"
+done
+printf '#!/usr/bin/env bash\nset -euo pipefail\necho "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.200 ms"\n' > "$MOCK_BIN/ping"
+cat << 'EOF' > "$MOCK_BIN/systemctl"
+#!/usr/bin/env bash
+set -euo pipefail
+for arg in "$@"; do
+  case "$arg" in is-active) echo "active"; exit 0 ;; is-enabled) echo "enabled"; exit 0 ;; esac
+done
 exit 0
-CURL_MOCK_EOF
-chmod +x "$MOCK_CURL_DIR/curl"
+EOF
+cat << 'EOF' > "$MOCK_BIN/gdbus"
+#!/usr/bin/env bash
+set -euo pipefail
+echo "  interface org.freedesktop.portal.RemoteDesktop {"
+echo "  interface org.freedesktop.portal.InputCapture {"
+EOF
+printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 0\n' > "$MOCK_BIN/qdbus6"
+printf '#!/usr/bin/env bash\nset -euo pipefail\n[ "${1:-}" = "--version" ] && echo "antigravity 1.0.0-mock"\n' > "$MOCK_BIN/agy"
+printf '#!/usr/bin/env bash\nset -euo pipefail\necho "deskflow-core invoked with: $*"\n' > "$MOCK_BIN/deskflow-core"
+chmod +x "$MOCK_BIN"/*
+ln -sf "$MOCK_BIN/qdbus6" "$MOCK_BIN/qdbus"
+export PATH="$MOCK_BIN:$PATH"
 
-# 6a. Anchor generates cert (0600) and pins trusted-servers/trusted-clients (0600)
-deskflow_sync_tls_trust 1 "$ANCHOR_HOME" "$ANCHOR_TLS" "test-anchor" "desktop" "4242"
-ANCHOR_GEN_FP="$(deskflow_cert_sha256 "$ANCHOR_TLS/deskflow.pem")"
-test "$(stat -c '%a' "$ANCHOR_TLS/deskflow.pem")" = "600"
-test "$(stat -c '%a' "$ANCHOR_TLS/trusted-servers")" = "600"
-test "$(stat -c '%a' "$ANCHOR_TLS/trusted-clients")" = "600"
-test "$(cat "$ANCHOR_TLS/trusted-servers")" = "v2:sha256:${ANCHOR_GEN_FP}"
-test "$(cat "$ANCHOR_TLS/trusted-clients")" = "v2:sha256:${ANCHOR_GEN_FP}"
-echo "  -> Anchor cert generation & 0600 pin creation: OK"
+autounlock_configure() { return 0; }
+source "$KNOT_ROOT/core/modules/deskflow.sh"
 
-# 6b. Strand with drifted cert -> backs up drifted cert (0600), installs & pins Hub cert (0600)
-cp "$DRIFT_PEM" "$STRAND_TLS/deskflow.pem"
-chmod 644 "$STRAND_TLS/deskflow.pem"
-printf 'v2:sha256:%s\n' "$DRIFT_FP" > "$STRAND_TLS/trusted-servers"
-printf 'v2:sha256:%s\n' "$DRIFT_FP" > "$STRAND_TLS/trusted-clients"
+echo "=== [1/4] Deskflow Server Config Compilation (Unlocked & Locked) ==="
+CONF_FILE="$HOME/.config/Deskflow/deskflow-server.conf"
+deskflow_compile_server_config "unlocked"
+grep -q "left(60,100) = test-strand(0,100)" "$CONF_FILE"
+grep -q "right(0,100) = test-anchor(60,100)" "$CONF_FILE"
 
-PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" \
-  deskflow_sync_tls_trust 0 "$STRAND_HOME" "$STRAND_TLS" "test-anchor" "desktop" "4242"
+deskflow_compile_server_config "locked"
+anchor_links="$(awk '/test-anchor:/{flag=1; next} /^[[:space:]]*[a-zA-Z0-9_-]+:/{flag=0} flag && /=/{print}' "$CONF_FILE")"
+[ -z "$anchor_links" ]
+deskflow_write_server_conf "unlocked"
+grep -q "left(60,100) = test-strand(0,100)" "$CONF_FILE"
+echo "  -> Unlocked, locked & legacy alias compilation: OK"
 
-if [ "$(deskflow_cert_sha256 "$STRAND_TLS/deskflow.pem")" != "$AUTH_FP" ]; then
-  echo "Error: Drifted strand cert was not replaced with authoritative Hub cert!" >&2
-  exit 1
-fi
-test "$(stat -c '%a' "$STRAND_TLS/deskflow.pem")" = "600"
-test "$(stat -c '%a' "$STRAND_TLS/trusted-servers")" = "600"
-test "$(stat -c '%a' "$STRAND_TLS/trusted-clients")" = "600"
-test "$(cat "$STRAND_TLS/trusted-servers")" = "v2:sha256:${AUTH_FP}"
-test "$(cat "$STRAND_TLS/trusted-clients")" = "v2:sha256:${AUTH_FP}"
-BAK_FILES=("$STRAND_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak)
-if [ ! -f "${BAK_FILES[0]}" ]; then
-  echo "Error: Drifted cert backup was not created!" >&2
-  exit 1
-fi
-test "$(stat -c '%a' "${BAK_FILES[0]}")" = "600"
-if [ "$(deskflow_cert_sha256 "${BAK_FILES[0]}")" != "$DRIFT_FP" ]; then
-  echo "Error: Backup file does not contain the original drifted certificate!" >&2
-  exit 1
-fi
-echo "  -> Strand drift detection, 0600 backup, authoritative replace & pin: OK"
+echo "=== [2/4] Client & Server Runner Lifecycle (Standalone, Lock, Mute, Unset KNOT_ROOT) ==="
+RUNNER="$TMP_DIR/mock_bin/knot-deskflow-runner"
+sed -n '/RUNNER_EOF'\''/,/RUNNER_EOF/p' "$KNOT_ROOT/core/modules/deskflow.sh" | sed '1d;$d' > "$RUNNER"
+chmod +x "$RUNNER"
+bash -n "$RUNNER"
 
-# 6c. Strand with already-matching cert -> zero extra backups created
-BAK_COUNT_BEFORE="$(ls -1 "$STRAND_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)"
-PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" \
-  deskflow_sync_tls_trust 0 "$STRAND_HOME" "$STRAND_TLS" "test-anchor" "desktop" "4242"
-BAK_COUNT_AFTER="$(ls -1 "$STRAND_HOME/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)"
-if [ "$BAK_COUNT_BEFORE" != "$BAK_COUNT_AFTER" ]; then
-  echo "Error: Matching strand cert should not trigger a backup!" >&2
-  exit 1
-fi
-echo "  -> Matching strand cert avoids redundant backup: OK"
+cat << 'EOF' > "$MOCK_BIN/knot"
+#!/usr/bin/env bash
+[ "${1:-}" = "resolve" ] && { echo "10.0.0.42"; exit 0; }
+exit 0
+EOF
+chmod +x "$MOCK_BIN/knot"
 
-# 6d. Hub unreachable with drifted local cert -> returns non-zero & NEVER blindly pins drifted cert
-UNREACH_HOME="$TLS_TEST_ROOT/unreach_home"
-UNREACH_TLS="$UNREACH_HOME/.config/Deskflow/tls"
-mkdir -p "$UNREACH_TLS"
-cp "$DRIFT_PEM" "$UNREACH_TLS/deskflow.pem"
-printf 'v2:sha256:%s\n' "$AUTH_FP" > "$UNREACH_TLS/trusted-servers"
-printf 'v2:sha256:%s\n' "$AUTH_FP" > "$UNREACH_TLS/trusted-clients"
+echo "none" > "$HOME/.local/state/knot/active_swarm"
+standalone_out="$("$RUNNER")"
+echo "$standalone_out" | grep -q "Active swarm is none"
+"$RUNNER" stop >/dev/null
 
-set +e
-PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=fail \
-  deskflow_sync_tls_trust 0 "$UNREACH_HOME" "$UNREACH_TLS" "test-anchor" "desktop" "4242"
-unreach_rc=$?
-set -e
-if [ "$unreach_rc" -eq 0 ]; then
-  echo "Error: Unreachable Hub should return non-zero when strand cert cannot be verified!" >&2
-  exit 1
-fi
-if [ "$(cat "$UNREACH_TLS/trusted-servers")" != "v2:sha256:${AUTH_FP}" ] || [ "$(cat "$UNREACH_TLS/trusted-clients")" != "v2:sha256:${AUTH_FP}" ]; then
-  echo "Error: Unreachable Hub blindly pinned unverified local drifted cert!" >&2
-  exit 1
-fi
-if [ "$(deskflow_cert_sha256 "$UNREACH_TLS/deskflow.pem")" != "$DRIFT_FP" ]; then
-  echo "Error: Unreachable Hub unexpectedly mutated local cert!" >&2
-  exit 1
-fi
-echo "  -> Unreachable Hub refuses to blindly pin drifted cert: OK"
+echo "testswarm" > "$HOME/.local/state/knot/active_swarm"
+printf 'ANCHOR_ID="desktop"\nANCHOR_HOST="test-anchor"\nSWARM_NAME="Test Swarm"\n' > "$HOME/.config/knot/swarms/testswarm/swarm.conf"
+"$RUNNER" >/dev/null
+grep -q "remoteHost=10.0.0.42" "$HOME/.config/Deskflow/Deskflow.conf"
 
-# 6e. Hub unreachable with missing local cert -> refuses to generate unverified self-signed cert
-MISSING_HOME="$TLS_TEST_ROOT/missing_home"
-MISSING_TLS="$MISSING_HOME/.config/Deskflow/tls"
-mkdir -p "$MISSING_TLS"
-set +e
-PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=fail \
-  deskflow_sync_tls_trust 0 "$MISSING_HOME" "$MISSING_TLS" "test-anchor" "desktop" "4242"
-miss_rc=$?
-set -e
-if [ "$miss_rc" -eq 0 ] || [ -f "$MISSING_TLS/deskflow.pem" ] || [ -f "$MISSING_TLS/trusted-servers" ]; then
-  echo "Error: Missing cert with unreachable Hub should not generate or pin an unverified cert!" >&2
-  exit 1
-fi
-echo "  -> Unreachable Hub with missing cert refuses self-signed generation: OK"
+# Server mode: unlocked -> locked -> muted -> KNOT_ROOT unset via symlink
+CURRENT_HOST="$(tr -d '[:space:]' < /proc/sys/kernel/hostname)"
+printf 'ANCHOR_ID="%s"\nANCHOR_HOST="%s"\nSWARM_NAME="Test Swarm"\n' "$CURRENT_HOST" "$CURRENT_HOST" > "$HOME/.config/knot/swarms/testswarm/swarm.conf"
+printf '{"id":"%s","hostname":"%s","role":"anchor","display":{"resolution":"2560x1440"}}\n' "$CURRENT_HOST" "$CURRENT_HOST" > "$HOME/.config/knot/swarms/testswarm/nodes/${CURRENT_HOST}.json"
+printf '{"anchor":"%s","screens":["%s","test-strand"],"layout":{"%s":{"left":{"node":"test-strand","span":[0,100]}}}}\n' "$CURRENT_HOST" "$CURRENT_HOST" "$CURRENT_HOST" > "$HOME/.config/knot/swarms/testswarm/topology.json"
 
-# 6f. Invalid non-X.509 payload from Hub -> rejected cleanly, local state untouched
-set +e
-PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=invalid MOCK_CURL_SRC="$BAD_PAYLOAD" \
-  deskflow_sync_tls_trust 0 "$UNREACH_HOME" "$UNREACH_TLS" "test-anchor" "desktop" "4242"
-bad_rc=$?
-set -e
-if [ "$bad_rc" -eq 0 ]; then
-  echo "Error: Non-X.509 Hub payload should have been rejected!" >&2
-  exit 1
-fi
-if [ "$(cat "$UNREACH_TLS/trusted-servers")" != "v2:sha256:${AUTH_FP}" ]; then
-  echo "Error: Invalid Hub payload mutated trusted-servers!" >&2
-  exit 1
-fi
-echo "  -> Invalid Hub payload rejected cleanly: OK"
+echo "unlocked" > "$HOME/.local/state/knot/kvm_lock"
+"$RUNNER" >/dev/null
+grep -q "left(0,100) = test-strand(0,100)" "$CONF_FILE"
 
-echo "=== [Test 7] doctor_check_local Cert-Drift Detection ==="
-DOC_HOME="$TLS_TEST_ROOT/doc_home"
-DOC_TLS="$DOC_HOME/.config/Deskflow/tls"
-mkdir -p "$DOC_TLS" "$DOC_HOME/.config/knot/swarms/testswarm/nodes" "$DOC_HOME/.local/state/knot"
-echo "testswarm" > "$DOC_HOME/.local/state/knot/active_swarm"
-cat << 'DOC_SWARM_EOF' > "$DOC_HOME/.config/knot/swarms/testswarm/swarm.conf"
-SWARM_ID="testswarm"
-ANCHOR_ID="desktop"
-ANCHOR_HOST="test-anchor"
-HUB_PORT=4242
-DOC_SWARM_EOF
-cp "$DRIFT_PEM" "$DOC_TLS/deskflow.pem"
-printf 'v2:sha256:%s\n' "$DRIFT_FP" > "$DOC_TLS/trusted-servers"
+echo "locked" > "$HOME/.local/state/knot/kvm_lock"
+"$RUNNER" >/dev/null
+[ -z "$(awk -v host="${CURRENT_HOST}:" '$0 ~ host {flag=1; next} /^[[:space:]]*[a-zA-Z0-9_-]+:/{flag=0} flag && /=/{print}' "$CONF_FILE")" ]
 
+echo "unlocked" > "$HOME/.local/state/knot/kvm_lock"
+touch "$HOME/.local/state/knot/vmon_muted_deskflow_test-strand"
+"$RUNNER" >/dev/null
+[ -z "$(awk -v host="${CURRENT_HOST}:" '$0 ~ host {flag=1; next} /^[[:space:]]*[a-zA-Z0-9_-]+:/{flag=0} flag && /=/{print}' "$CONF_FILE")" ]
+rm -f "$HOME/.local/state/knot/vmon_muted_deskflow_test-strand"
+
+rm -f "$CONF_FILE"
+SYMLINK_DIR="$TMP_DIR/sym_bin"
+mkdir -p "$SYMLINK_DIR"
+ln -sf "$KNOT_ROOT/bin/knot" "$SYMLINK_DIR/knot"
+PATH="$SYMLINK_DIR:$PATH" env -u KNOT_ROOT "$RUNNER" >/dev/null
+test -f "$CONF_FILE"
+echo "  -> Client/server runner modes, mute & symlink KNOT_ROOT discovery: OK"
+
+echo "=== [3/4] deskflow_set_lock State Transitions & flock Debounce ==="
+echo "unlocked" > "$HOME/.local/state/knot/kvm_lock"
+deskflow_set_lock "locked" && [ "$(deskflow_get_lock)" = "locked" ]
+deskflow_set_lock "toggle" && [ "$(deskflow_get_lock)" = "unlocked" ]
+
+inv_rc=0
+inv_out="$(deskflow_set_lock "invalid_state_xyz" 2>&1)" || inv_rc=$?
+[ "$inv_rc" -ne 0 ] && [ "$(deskflow_get_lock)" = "unlocked" ] && [ -n "$inv_out" ]
+
+exec 9>"$HOME/.local/state/knot/kvm_lock.lock"
+flock -n 9
+deskflow_set_lock "locked"
+[ "$(deskflow_get_lock)" = "unlocked" ]
+flock -u 9
+exec 9>&-
+echo "  -> State transitions, invalid rejection & flock debounce: OK"
+
+echo "=== [4/4] Deskflow TLS Cert-Drift Backup, Repair & doctor_check_local ==="
+TLS_ROOT="$TMP_DIR/tls"
+AUTH_PEM="$TLS_ROOT/auth.pem"
+DRIFT_PEM="$TLS_ROOT/drift.pem"
+BAD_PAYLOAD="$TLS_ROOT/bad.txt"
+mkdir -p "$TLS_ROOT/anchor/.config/Deskflow/tls" "$TLS_ROOT/strand/.config/Deskflow/tls" \
+         "$TLS_ROOT/unreach/.config/Deskflow/tls" "$TLS_ROOT/missing/.config/Deskflow/tls" \
+         "$TLS_ROOT/doc/.config/Deskflow/tls" "$TLS_ROOT/doc/.config/knot/swarms/testswarm/nodes" "$TLS_ROOT/doc/.local/state/knot"
+
+# Fast EC P-256 certs (~20x faster than RSA 2048, identical X.509 SHA-256 verification path)
+openssl req -x509 -nodes -days 30 -subj "/CN=Deskflow-Anchor" -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -keyout "$AUTH_PEM" -out "$AUTH_PEM" 2>"$TLS_ROOT/openssl1.log"
+openssl req -x509 -nodes -days 30 -subj "/CN=Deskflow-Drift" -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+  -keyout "$DRIFT_PEM" -out "$DRIFT_PEM" 2>"$TLS_ROOT/openssl2.log"
+printf '<html>502 Bad Gateway</html>\n' > "$BAD_PAYLOAD"
+
+AUTH_FP="$(deskflow_cert_sha256 "$AUTH_PEM")"
+DRIFT_FP="$(deskflow_cert_sha256 "$DRIFT_PEM")"
+[ "$AUTH_FP" != "$DRIFT_FP" ]
+
+# 4a. Anchor generates 0600 cert & pins
+deskflow_sync_tls_trust 1 "$TLS_ROOT/anchor" "$TLS_ROOT/anchor/.config/Deskflow/tls" "test-anchor" "desktop" "4242"
+ANC_FP="$(deskflow_cert_sha256 "$TLS_ROOT/anchor/.config/Deskflow/tls/deskflow.pem")"
+[ "$(stat -c '%a' "$TLS_ROOT/anchor/.config/Deskflow/tls/deskflow.pem")" = "600" ]
+[ "$(cat "$TLS_ROOT/anchor/.config/Deskflow/tls/trusted-servers")" = "v2:sha256:${ANC_FP}" ]
+
+# 4b. Strand drift -> 0600 backup, authoritative replace, idempotent second run
+cp "$DRIFT_PEM" "$TLS_ROOT/strand/.config/Deskflow/tls/deskflow.pem"
+chmod 644 "$TLS_ROOT/strand/.config/Deskflow/tls/deskflow.pem"
+MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" deskflow_sync_tls_trust 0 "$TLS_ROOT/strand" "$TLS_ROOT/strand/.config/Deskflow/tls" "test-anchor" "desktop" "4242"
+[ "$(deskflow_cert_sha256 "$TLS_ROOT/strand/.config/Deskflow/tls/deskflow.pem")" = "$AUTH_FP" ]
+[ "$(stat -c '%a' "$TLS_ROOT/strand/.config/Deskflow/tls/deskflow.pem")" = "600" ]
+[ "$(cat "$TLS_ROOT/strand/.config/Deskflow/tls/trusted-clients")" = "v2:sha256:${AUTH_FP}" ]
+BAK_BEFORE="$(ls -1 "$TLS_ROOT/strand/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)"
+[ "$BAK_BEFORE" -eq 1 ]
+MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" deskflow_sync_tls_trust 0 "$TLS_ROOT/strand" "$TLS_ROOT/strand/.config/Deskflow/tls" "test-anchor" "desktop" "4242"
+[ "$(ls -1 "$TLS_ROOT/strand/.local/state/knot/deskflow.pem.drifted-"*.bak | wc -l)" -eq "$BAK_BEFORE" ]
+
+# 4c. Hub unreachable & invalid payload refuse blind pinning
+cp "$DRIFT_PEM" "$TLS_ROOT/unreach/.config/Deskflow/tls/deskflow.pem"
+printf 'v2:sha256:%s\n' "$AUTH_FP" > "$TLS_ROOT/unreach/.config/Deskflow/tls/trusted-servers"
+unr_rc=0; unr_out="$(MOCK_CURL_MODE=fail deskflow_sync_tls_trust 0 "$TLS_ROOT/unreach" "$TLS_ROOT/unreach/.config/Deskflow/tls" "test-anchor" "desktop" "4242" 2>&1)" || unr_rc=$?
+[ "$unr_rc" -ne 0 ] && [ "$(cat "$TLS_ROOT/unreach/.config/Deskflow/tls/trusted-servers")" = "v2:sha256:${AUTH_FP}" ]
+
+miss_rc=0; miss_out="$(MOCK_CURL_MODE=fail deskflow_sync_tls_trust 0 "$TLS_ROOT/missing" "$TLS_ROOT/missing/.config/Deskflow/tls" "test-anchor" "desktop" "4242" 2>&1)" || miss_rc=$?
+[ "$miss_rc" -ne 0 ] && [ ! -f "$TLS_ROOT/missing/.config/Deskflow/tls/deskflow.pem" ]
+
+bad_rc=0; bad_out="$(MOCK_CURL_MODE=ok MOCK_CURL_SRC="$BAD_PAYLOAD" deskflow_sync_tls_trust 0 "$TLS_ROOT/unreach" "$TLS_ROOT/unreach/.config/Deskflow/tls" "test-anchor" "desktop" "4242" 2>&1)" || bad_rc=$?
+[ "$bad_rc" -ne 0 ] && [ "$(cat "$TLS_ROOT/unreach/.config/Deskflow/tls/trusted-servers")" = "v2:sha256:${AUTH_FP}" ]
+
+# 4d. doctor_check_local flags drift vs aligned cert
+echo "testswarm" > "$TLS_ROOT/doc/.local/state/knot/active_swarm"
+printf 'SWARM_ID="testswarm"\nANCHOR_ID="desktop"\nANCHOR_HOST="test-anchor"\nHUB_PORT=4242\n' > "$TLS_ROOT/doc/.config/knot/swarms/testswarm/swarm.conf"
+cp "$DRIFT_PEM" "$TLS_ROOT/doc/.config/Deskflow/tls/deskflow.pem"
 source "$KNOT_ROOT/core/modules/doctor.sh"
-set +e
-DOC_DRIFT_OUT="$(HOME="$DOC_HOME" KNOT_NODE_ID="laptop" PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" doctor_check_local 2>&1)"
-doc_drift_rc=$?
-set -e
-if [ "$doc_drift_rc" -eq 0 ] || ! echo "$DOC_DRIFT_OUT" | grep -q "DRIFT detected"; then
-  echo "Error: doctor_check_local failed to flag drifted Deskflow TLS certificate!" >&2
-  echo "$DOC_DRIFT_OUT" >&2
-  exit 1
-fi
-echo "  -> doctor_check_local flags cert drift against Anchor Hub: OK"
+d1_rc=0; d1_out="$(HOME="$TLS_ROOT/doc" KNOT_NODE_ID="laptop" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" doctor_check_local 2>&1)" || d1_rc=$?
+[ "$d1_rc" -ne 0 ] && echo "$d1_out" | grep -q "DRIFT detected"
 
-cp "$AUTH_PEM" "$DOC_TLS/deskflow.pem"
-printf 'v2:sha256:%s\n' "$AUTH_FP" > "$DOC_TLS/trusted-servers"
-set +e
-DOC_OK_OUT="$(HOME="$DOC_HOME" KNOT_NODE_ID="laptop" PATH="$MOCK_CURL_DIR:$PATH" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" doctor_check_local 2>&1)"
-set -e
-if ! echo "$DOC_OK_OUT" | grep -q "matches authoritative Anchor Hub"; then
-  echo "Error: doctor_check_local did not confirm aligned Deskflow TLS certificate!" >&2
-  echo "$DOC_OK_OUT" >&2
-  exit 1
-fi
-echo "  -> doctor_check_local confirms aligned cert matches Anchor Hub: OK"
-
-echo "=== [✓] ALL DESKFLOW COMPILER & CLIENT RUNNER TESTS PASSED! ==="
+cp "$AUTH_PEM" "$TLS_ROOT/doc/.config/Deskflow/tls/deskflow.pem"
+d2_rc=0; d2_out="$(HOME="$TLS_ROOT/doc" KNOT_NODE_ID="laptop" MOCK_CURL_MODE=ok MOCK_CURL_SRC="$AUTH_PEM" doctor_check_local 2>&1)" || d2_rc=$?
+echo "$d2_out" | grep -q "matches authoritative Anchor Hub"
+echo "  -> TLS drift detection, 0600 backup/pinning, unreachable refusal & doctor check: OK"

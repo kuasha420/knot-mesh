@@ -31,4 +31,4 @@ jobs:
           pip install pytest typeguard anyio platformdirs
 
       - name: Run Full Hermetic Test & PSL Integrity Runner
-        run: bash tests/run_all.sh --no-kafe
+        run: bash tests/run_all.sh
