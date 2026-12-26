@@ -1,16 +1,15 @@
-"""Slim Database facade delegating to Task, Workspace, and Coordination repositories."""
+"""Slim Database facade delegating to Task and Coordination repositories."""
 
 import os
 import sqlite3
 import threading
 import time
 from collections import OrderedDict
-from typing import Any, Optional
+from typing import Any
 
-from core.hub.db.coordination import CoordinationRepository, DEFAULT_ARTIFACT_LEASE_TTL
+from core.hub.db.coordination import CoordinationRepository
 from core.hub.db.schema import init_schema
 from core.hub.db.tasks import DEFAULT_LEASE_TTL, TaskRepository
-from core.hub.db.workspaces import WorkspaceRepository
 from core.hub.models import DEFAULT_SWARM_MODEL
 
 MAX_NODE_ACTIVITIES = 128
@@ -28,14 +27,9 @@ class Database:
         self._manual_wake_until: int = 0
 
         self.tasks = TaskRepository(self)
-        self.workspaces = WorkspaceRepository(self)
         self.coord = CoordinationRepository(self)
 
-        init_schema(self.db_path, self.workspaces.sync_native_antigravity_projects)
-
-    @staticmethod
-    def normalize_home_path(path_or_uri: str, target_home: Optional[str] = None) -> str:
-        return WorkspaceRepository.normalize_home_path(path_or_uri, target_home=target_home)
+        init_schema(self.db_path)
 
     def set_node_activity(self, node_id: str, activity: dict[str, Any]) -> None:
         with self._activities_lock:
@@ -139,7 +133,7 @@ class Database:
                 )
 
     def __getattr__(self, name: str) -> Any:
-        for repo in (self.tasks, self.workspaces, self.coord):
+        for repo in (self.tasks, self.coord):
             if hasattr(repo, name):
                 return getattr(repo, name)
         raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
@@ -148,8 +142,6 @@ class Database:
 __all__ = [
     "Database",
     "DEFAULT_LEASE_TTL",
-    "DEFAULT_ARTIFACT_LEASE_TTL",
     "TaskRepository",
-    "WorkspaceRepository",
     "CoordinationRepository",
 ]

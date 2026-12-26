@@ -1,7 +1,6 @@
 """HTTP GET route handlers and dispatch table for Knot Hub."""
 
 import json
-import logging
 import os
 import queue
 import socket
@@ -12,11 +11,9 @@ from typing import Any, Callable
 
 from core.hub.events import (
     register_sse_subscriber,
-    register_strand_subscriber,
     unregister_sse_subscriber,
-    unregister_strand_subscriber,
 )
-from core.hub.models import DEFAULT_SWARM_MODEL, format_reset_countdown, get_available_models
+from core.hub.models import DEFAULT_SWARM_MODEL, get_available_models
 from core.hub.onboarding import (
     DEFAULT_PORT,
     REPO_ROOT,
@@ -26,13 +23,7 @@ from core.hub.onboarding import (
     render_bootstrap_script,
     render_onboarding_html,
 )
-from core.hub.screen import (
-    SCREEN_CACHE_DIR,
-    capture_node_screen,
-    resolve_hub_attr,
-)
-
-logger = logging.getLogger("knot-hub")
+from core.hub.screen import resolve_hub_attr
 
 QueryDict = dict[str, list[str]]
 GetHandlerFn = Callable[[Any, str, QueryDict], None]
@@ -187,23 +178,6 @@ def _get_nodes(handler: Any, _path: str, _query: QueryDict) -> None:
     handler._send_json(handler.db.list_nodes())
 
 
-def _get_node_screen(handler: Any, path: str, query: QueryDict) -> None:
-    parts = [p for p in path.split("/") if p]
-    if len(parts) != 3 or parts[0] != "nodes" or parts[2] != "screen":
-        handler._send_error("Invalid screen request path", 400)
-        return
-    node_id = parts[1]
-    force = "force" in query or query.get("force", ["0"])[0] in ("1", "true")
-    quality = query.get("quality", ["low"])[0]
-    db_path_arg = getattr(handler.db, "db_path", None) if handler.db is not None else None
-    capture_fn = resolve_hub_attr("capture_node_screen", capture_node_screen)
-    img_data, ctype = capture_fn(node_id, force=force, quality=quality, db_path=db_path_arg)
-    if img_data:
-        handler._send_image(img_data, ctype)
-    else:
-        handler._send_error("Screen unavailable", 404)
-
-
 def _get_swarm_models(handler: Any, _path: str, _query: QueryDict) -> None:
     handler._send_json({
         "available_models": get_available_models(),
@@ -217,7 +191,6 @@ def _get_topology(handler: Any, _path: str, _query: QueryDict) -> None:
     swarm_dir = os.path.expanduser(f"~/.config/knot/swarms/{active_swarm}")
     topo_path = os.path.join(swarm_dir, "topology.json")
     nodes_dir = os.path.join(swarm_dir, "nodes")
-    cache_dir = resolve_hub_attr("SCREEN_CACHE_DIR", SCREEN_CACHE_DIR)
 
     topo: dict[str, Any] = {
         "swarm_id": active_swarm,
@@ -254,7 +227,6 @@ def _get_topology(handler: Any, _path: str, _query: QueryDict) -> None:
                     "user": mdata.get("user", ""),
                     "status": db_n.get("status", "unknown"),
                     "ip_hint": mdata.get("ip_hint", db_n.get("ip_hint", "")),
-                    "has_thumbnail": os.path.exists(os.path.join(cache_dir, f"{nid}.jpg")),
                 }
             except (OSError, json.JSONDecodeError) as exc:
                 sys.stderr.write(f"[knot-hub] Error reading node manifest {fpath}: {exc}\n")
@@ -267,7 +239,6 @@ def _get_topology(handler: Any, _path: str, _query: QueryDict) -> None:
             "role": "anchor",
             "display": {},
             "status": "online",
-            "has_thumbnail": os.path.exists(os.path.join(cache_dir, f"{anchor_nid}.jpg")),
         }
 
     if anchor_nid and anchor_nid in topo["nodes"] and not topo["nodes"][anchor_nid].get("display", {}).get("outputs"):
@@ -283,84 +254,6 @@ def _get_topology(handler: Any, _path: str, _query: QueryDict) -> None:
     handler._send_json(topo)
 
 
-def _get_quota(handler: Any, _path: str, _query: QueryDict) -> None:
-    result = []
-    for node in handler.db.list_nodes():
-        q_data = node.get("quota_data") or {}
-        q5 = node.get("quota_5h_gemini")
-        qwk = node.get("quota_weekly_gemini")
-        qwk_val = qwk if qwk is not None else 1.0
-        result.append({
-            "node_id": node["id"],
-            "account": node.get("account") or q_data.get("account"),
-            "groups": {
-                "gemini": {
-                    "five_hour": {
-                        "current": q5,
-                        "limit": 1.0 if q5 is not None else None,
-                        "pct": int(q5 * 100) if q5 is not None else None,
-                        "status": ("OK" if q5 > 0.3 else "LOW") if q5 is not None else "N/A",
-                        "next_reset_in": (
-                            q_data.get("gemini_5h_reset_in")
-                            or format_reset_countdown(q_data.get("gemini_5h_reset"))
-                        )
-                        if q5 is not None
-                        else "-",
-                    },
-                    "weekly": {
-                        "current": qwk_val,
-                        "limit": 1.0,
-                        "pct": int(qwk_val * 100),
-                        "status": "OK" if (qwk or 1.0) > 0.3 else "LOW",
-                        "next_reset_in": (
-                            q_data.get("gemini_weekly_reset_in")
-                            or format_reset_countdown(q_data.get("gemini_weekly_reset"))
-                        ),
-                    },
-                }
-            },
-        })
-    handler._send_json(result)
-
-
-def _get_projects(handler: Any, _path: str, _query: QueryDict) -> None:
-    handler._send_json(handler.db.list_projects())
-
-
-def _get_project_by_id(handler: Any, path: str, _query: QueryDict) -> None:
-    pid = path.replace("/projects/", "", 1).strip()
-    proj = handler.db.get_project(pid)
-    if proj:
-        handler._send_json(proj)
-    else:
-        handler._send_error("Project not found", 404)
-
-
-def _get_council_threads(handler: Any, _path: str, _query: QueryDict) -> None:
-    handler._send_json(handler.db.list_council_threads())
-
-
-def _get_council_thread_subpath(handler: Any, path: str, query: QueryDict) -> None:
-    if "/delta" in path:
-        tid = path.replace("/council/threads/", "", 1).split("/delta")[0].strip()
-        last_count = int(query.get("last_count", [0])[0])
-        handler._send_json(handler.db.get_council_delta(tid, last_count=last_count))
-        return
-    if path.endswith("/messages"):
-        tid = path.replace("/council/threads/", "", 1).replace("/messages", "").strip()
-        conn = handler.db.get_connection()
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, thread_id, run_id, node_id, status, body, created_at "
-            "FROM council_messages WHERE thread_id = ? OR run_id = ? ORDER BY created_at ASC",
-            (tid, tid),
-        )
-        handler._send_json([dict(r) for r in cur.fetchall()])
-        return
-    tid = path.replace("/council/threads/", "", 1).strip()
-    handler._send_json(handler.db.get_council_thread(tid))
-
-
 def _get_swarm_activity(handler: Any, _path: str, query: QueryDict) -> None:
     raw_timeout = query.get("timeout", query.get("timeout_sec", ["1800"]))[0]
     try:
@@ -369,10 +262,6 @@ def _get_swarm_activity(handler: Any, _path: str, query: QueryDict) -> None:
         handler._send_error("Invalid timeout parameter", 400)
         return
     handler._send_json(handler.db.get_swarm_activity(idle_timeout_sec=timeout))
-
-
-def _get_nodes_activity(handler: Any, _path: str, _query: QueryDict) -> None:
-    handler._send_json(handler.db.get_all_node_activities())
 
 
 def _get_power_status(handler: Any, _path: str, _query: QueryDict) -> None:
@@ -426,19 +315,6 @@ def _get_sse_stream(handler: Any, _path: str, _query: QueryDict) -> None:
         unregister_sse_subscriber(sub_queue)
 
 
-def _get_strand_events(handler: Any, _path: str, query: QueryDict) -> None:
-    target_run_id = query.get("run_id", [""])[0]
-    sub_queue: queue.Queue = queue.Queue(maxsize=100)
-    sub_entry = (sub_queue, target_run_id if target_run_id else None)
-    register_strand_subscriber(sub_entry)
-    try:
-        _stream_sse_loop(handler, sub_queue, {"time": int(time.time()), "run_id": target_run_id})
-    except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError, TimeoutError, OSError) as exc:
-        logger.debug("Strand SSE subscriber disconnected: %s", exc)
-    finally:
-        unregister_strand_subscriber(sub_entry)
-
-
 GET_ROUTES: dict[str, GetHandlerFn] = {
     "/health": _get_health,
     "/dist/knot-mesh.tar.gz": _get_dist_bundle,
@@ -448,20 +324,15 @@ GET_ROUTES: dict[str, GetHandlerFn] = {
     "/nodes": _get_nodes,
     "/swarm/models": _get_swarm_models,
     "/topology": _get_topology,
-    "/quota": _get_quota,
-    "/projects": _get_projects,
-    "/council/threads": _get_council_threads,
     "/swarm/activity": _get_swarm_activity,
-    "/nodes/activity": _get_nodes_activity,
     "/power/status": _get_power_status,
     "/stream": _get_sse_stream,
     "/events": _get_sse_stream,
-    "/strand/events": _get_strand_events,
 }
 
 
 def dispatch_get(handler: Any, path: str, query: QueryDict) -> None:
-    """Dispatch an HTTP GET request to its domain handler or static asset fallback."""
+    """Dispatch an HTTP GET request to its domain handler or return JSON 404."""
     exact_fn = GET_ROUTES.get(path)
     if exact_fn is not None:
         exact_fn(handler, path, query)
@@ -471,11 +342,5 @@ def dispatch_get(handler: Any, path: str, query: QueryDict) -> None:
         _get_join(handler, path, query)
     elif path.startswith("/tasks/"):
         _get_tasks_subpath(handler, path, query)
-    elif path.startswith("/nodes/") and path.endswith("/screen"):
-        _get_node_screen(handler, path, query)
-    elif path.startswith("/projects/"):
-        _get_project_by_id(handler, path, query)
-    elif path.startswith("/council/threads/"):
-        _get_council_thread_subpath(handler, path, query)
     else:
-        handler._serve_static(path)
+        handler._send_error("Not found", 404)

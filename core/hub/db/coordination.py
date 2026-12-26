@@ -1,9 +1,8 @@
-"""Artifact leases, Swarm Council registry, node heartbeats, and lease reaper."""
+"""Node heartbeats, telemetry enrichment, swarm activity, and task lease reaper."""
 
 import json
 import sys
 import time
-from datetime import datetime, timezone
 from typing import Any, Optional
 
 from core.hub.db.tasks import DEFAULT_LEASE_TTL
@@ -17,8 +16,6 @@ from core.hub.screen import (
     resolve_hub_attr,
 )
 
-DEFAULT_ARTIFACT_LEASE_TTL = 120
-
 
 def _decode_json(raw: Any, fallback: Any, label: str) -> Any:
     if raw is None or raw == "":
@@ -28,18 +25,6 @@ def _decode_json(raw: Any, fallback: Any, label: str) -> Any:
     except (json.JSONDecodeError, TypeError) as exc:
         sys.stderr.write(f"Notice: [hub] Failed to parse {label} JSON: {exc}\n")
         return fallback
-
-
-def _format_council_comment(row: Any) -> dict[str, Any]:
-    mbody = row["body"]
-    header = f"<!-- KNOT-NODE: {row['node_id']} | RUN: {row['run_id']} | STATUS: {row['status']} -->\n"
-    full_body = header + mbody if not mbody.startswith("<!-- KNOT-NODE:") else mbody
-    return {
-        "id": row["id"],
-        "createdAt": row["created_at"],
-        "author": {"login": row["node_id"]},
-        "body": full_body,
-    }
 
 
 def _merge_existing_quota(conn: Any, node_id: str, quota: dict[str, Any]) -> None:
@@ -128,259 +113,10 @@ def _enrich_node_row(
 
 
 class CoordinationRepository:
-    """Manages artifact leases, Swarm Council threads, node telemetry, and lease reaping."""
+    """Manages node telemetry, swarm activity, and task lease reaping."""
 
     def __init__(self, db: Any) -> None:
         self._db = db
-
-    def lock_artifact(
-        self,
-        name: str,
-        locked_by: str,
-        ttl_sec: int = DEFAULT_ARTIFACT_LEASE_TTL,
-        state: str = "LOCKED_SURGERY",
-    ) -> dict[str, Any]:
-        now = int(time.time())
-        expires_at = now + ttl_sec
-        conn = self._db.get_connection()
-        with conn:
-            cur = conn.cursor()
-            cur.execute("SELECT * FROM artifact_leases WHERE name = ?", (name,))
-            row = cur.fetchone()
-            if row:
-                cur_locked_by = row["locked_by"]
-                cur_expires = row["expires_at"] or 0
-                if cur_locked_by and cur_locked_by != locked_by and now < cur_expires:
-                    return {
-                        "ok": False,
-                        "error": (
-                            f"Artifact '{name}' is currently locked by '{cur_locked_by}' "
-                            f"until {cur_expires} ({cur_expires - now}s remaining)."
-                        ),
-                        "lease": dict(row),
-                    }
-                conn.execute(
-                    """
-                    UPDATE artifact_leases
-                    SET state = ?, locked_by = ?, lease_ttl_sec = ?, locked_at = ?,
-                        expires_at = ?, updated_at = ?
-                    WHERE name = ?
-                    """,
-                    (state, locked_by, ttl_sec, now, expires_at, now, name),
-                )
-            else:
-                conn.execute(
-                    """
-                    INSERT INTO artifact_leases (name, state, locked_by, lease_ttl_sec, locked_at, expires_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (name, state, locked_by, ttl_sec, now, expires_at, now),
-                )
-
-        lease = self.get_artifact_lease(name)
-        if lease is not None:
-            broadcast_event("artifact_locked", lease)
-        return {"ok": True, "lease": lease}
-
-    def release_artifact(
-        self,
-        name: str,
-        node_id: str,
-        new_state: str = "VERIFIED_COMMITTED",
-    ) -> dict[str, Any]:
-        now = int(time.time())
-        conn = self._db.get_connection()
-        with conn:
-            cur = conn.cursor()
-            cur.execute("SELECT * FROM artifact_leases WHERE name = ?", (name,))
-            row = cur.fetchone()
-            if not row:
-                return {"ok": False, "error": f"Artifact lease '{name}' not found."}
-
-            cur_locked_by = row["locked_by"]
-            cur_expires = row["expires_at"] or 0
-            if cur_locked_by and cur_locked_by != node_id and now < cur_expires:
-                return {
-                    "ok": False,
-                    "error": f"Cannot release: locked by '{cur_locked_by}', not '{node_id}'",
-                }
-            conn.execute(
-                """
-                UPDATE artifact_leases
-                SET state = ?, locked_by = NULL, locked_at = NULL, expires_at = NULL, updated_at = ?
-                WHERE name = ?
-                """,
-                (new_state, now, name),
-            )
-
-        lease = self.get_artifact_lease(name)
-        if lease is not None:
-            broadcast_event("artifact_released", lease)
-        return {"ok": True, "lease": lease}
-
-    def get_artifact_lease(self, name: str) -> Optional[dict[str, Any]]:
-        conn = self._db.get_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM artifact_leases WHERE name = ?", (name,))
-        row = cur.fetchone()
-        if not row:
-            return None
-        lease = dict(row)
-        lease["meta"] = _decode_json(lease.get("meta"), {}, "artifact meta")
-        return lease
-
-    def list_artifact_leases(self) -> list[dict[str, Any]]:
-        conn = self._db.get_connection()
-        cur = conn.cursor()
-        cur.execute("SELECT * FROM artifact_leases ORDER BY updated_at DESC")
-        rows = [dict(r) for r in cur.fetchall()]
-        for row in rows:
-            row["meta"] = _decode_json(row.get("meta"), {}, "artifact meta")
-        return rows
-
-    def reap_expired_artifact_leases(self) -> None:
-        now = int(time.time())
-        conn = self._db.get_connection()
-        with conn:
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT name, locked_by FROM artifact_leases WHERE locked_by IS NOT NULL AND expires_at < ?",
-                (now,),
-            )
-            for exp in cur.fetchall():
-                conn.execute(
-                    """
-                    UPDATE artifact_leases
-                    SET state = 'DRAFTING', locked_by = NULL, locked_at = NULL,
-                        expires_at = NULL, updated_at = ?
-                    WHERE name = ?
-                    """,
-                    (now, exp["name"]),
-                )
-                broadcast_event(
-                    "artifact_lease_expired",
-                    {"name": exp["name"], "expired_from": exp["locked_by"]},
-                )
-
-    def create_council_thread(
-        self,
-        thread_id: str,
-        run_id: str,
-        title: str,
-        body: str,
-        category: str = "general",
-        url: str = "",
-    ) -> dict[str, Any]:
-        conn = self._db.get_connection()
-        now_iso = datetime.now(timezone.utc).isoformat()
-        resolved_url = url or f"knot://mesh/council/{thread_id}"
-        with conn:
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO council_threads (id, run_id, title, body, category, url, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (thread_id, run_id or thread_id, title, body, category, resolved_url, now_iso),
-            )
-        return {"id": thread_id, "number": 1, "url": resolved_url, "title": title}
-
-    def post_council_message(
-        self,
-        msg_id: str,
-        thread_id: str,
-        run_id: str,
-        node_id: str,
-        status: str,
-        body: str,
-        created_at: str = "",
-    ) -> dict[str, Any]:
-        conn = self._db.get_connection()
-        now_iso = created_at or datetime.now(timezone.utc).isoformat()
-        with conn:
-            conn.execute(
-                """
-                INSERT INTO council_messages (id, thread_id, run_id, node_id, status, body, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (msg_id, thread_id, run_id, node_id, status, body, now_iso),
-            )
-        return {"id": msg_id, "url": f"knot://mesh/council/{thread_id}#{msg_id}", "createdAt": now_iso}
-
-    def get_council_thread(self, thread_id: str) -> dict[str, Any]:
-        conn = self._db.get_connection()
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, run_id, title, body, url, created_at FROM council_threads WHERE id = ? OR run_id = ?",
-            (thread_id, thread_id),
-        )
-        t_row = cur.fetchone()
-        if t_row:
-            tid, ttitle, tbody, turl, ttime = (
-                t_row["id"],
-                t_row["title"],
-                t_row["body"],
-                t_row["url"],
-                t_row["created_at"],
-            )
-        else:
-            tid = thread_id
-            ttitle = f"Mesh Council Mission: {thread_id}"
-            tbody = "Mesh registry mission thread"
-            turl = f"knot://mesh/council/{thread_id}"
-            ttime = datetime.now(timezone.utc).isoformat()
-
-        cur.execute(
-            "SELECT id, run_id, node_id, status, body, created_at FROM council_messages "
-            "WHERE thread_id = ? OR run_id = ? ORDER BY created_at ASC",
-            (tid, tid),
-        )
-        comments = [_format_council_comment(r) for r in cur.fetchall()]
-        return {
-            "id": tid,
-            "number": 1,
-            "title": ttitle,
-            "url": turl,
-            "body": tbody,
-            "createdAt": ttime,
-            "comments": {"totalCount": len(comments), "nodes": comments},
-        }
-
-    def get_council_delta(self, thread_id: str, last_count: int = 0) -> dict[str, Any]:
-        conn = self._db.get_connection()
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, run_id, node_id, status, body, created_at FROM council_messages "
-            "WHERE thread_id = ? ORDER BY created_at ASC",
-            (thread_id,),
-        )
-        rows = cur.fetchall()
-        total = len(rows)
-        if total <= last_count:
-            return {"totalCount": total, "new_comments": []}
-        return {
-            "totalCount": total,
-            "new_comments": [_format_council_comment(r) for r in rows[last_count:]],
-        }
-
-    def list_council_threads(self) -> list[dict[str, Any]]:
-        conn = self._db.get_connection()
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT id, run_id, title, url, created_at, "
-            "(SELECT COUNT(*) FROM council_messages WHERE thread_id = council_threads.id) as msg_count "
-            "FROM council_threads ORDER BY created_at DESC"
-        )
-        return [
-            {
-                "id": r["id"],
-                "run_id": r["run_id"],
-                "title": r["title"],
-                "url": r["url"],
-                "created_at": r["created_at"],
-                "messages": r["msg_count"],
-            }
-            for r in cur.fetchall()
-        ]
 
     def register_node_heartbeat(
         self,
@@ -511,7 +247,7 @@ class CoordinationRepository:
         return sorted_nodes
 
     def get_swarm_activity(self, idle_timeout_sec: int = 1800) -> dict[str, Any]:
-        """Compute swarm activity across tasks, messages, and manual wake holds."""
+        """Compute swarm activity across tasks and manual wake holds."""
         now = int(time.time())
         conn = self._db.get_connection()
         cur = conn.cursor()
@@ -523,14 +259,9 @@ class CoordinationRepository:
         task_row = cur.fetchone()
         last_task_ts = task_row["m"] if task_row and task_row["m"] else 0
 
-        cur.execute("SELECT MAX(created_at) as m FROM messages")
-        msg_row = cur.fetchone()
-        last_msg_ts = msg_row["m"] if msg_row and msg_row["m"] else 0
-
         manual_hold_until = getattr(self._db, "_manual_wake_until", 0)
         manual_hold_remaining = max(0, int(manual_hold_until - now))
-        latest_activity_ts = max(last_task_ts, last_msg_ts)
-        sec_since_activity = (now - latest_activity_ts) if latest_activity_ts > 0 else 999999
+        sec_since_activity = (now - last_task_ts) if last_task_ts > 0 else 999999
 
         reasons: list[str] = []
         if active_tasks > 0:

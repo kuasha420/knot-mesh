@@ -7,16 +7,13 @@ import socket
 import subprocess
 import sys
 import time
-import uuid
-from datetime import datetime, timezone
 from typing import Any, Callable
 
 from core.hub.db.tasks import DEFAULT_LEASE_TTL
-from core.hub.events import broadcast_event, publish_strand_event
+from core.hub.events import broadcast_event
 from core.hub.models import DEFAULT_SWARM_MODEL
 from core.hub.onboarding import (
     DEFAULT_PORT,
-    REPO_ROOT,
     enrollment_coordinator,
     get_active_swarm_info,
 )
@@ -29,20 +26,6 @@ from core.hub.screen import (
 )
 
 PostHandlerFn = Callable[[Any, str, Any], None]
-
-
-def _post_strand_event(handler: Any, _path: str, body: Any) -> None:
-    if not isinstance(body, dict):
-        handler._send_error("Request body must be a JSON object", 400)
-        return
-    if not body.get("event"):
-        handler._send_error("Field 'event' is required", 400)
-        return
-    try:
-        pub_fn = resolve_hub_attr("publish_strand_event", publish_strand_event)
-        handler._send_json({"status": "ok", "event": pub_fn(body)}, 200)
-    except (ValueError, TypeError, OSError) as exc:
-        handler._send_error(f"Failed to publish strand event: {exc}", 500)
 
 
 def _apply_strand_manifest(
@@ -328,41 +311,6 @@ def _post_swarm_control(handler: Any, path: str, body: dict[str, Any]) -> None:
     handler._send_json({"ok": True, **payload, "updated_node": node_id}, 200)
 
 
-def _post_mesh_action(handler: Any, _path: str, body: dict[str, Any]) -> None:
-    action = body.get("action", "").strip()
-    target = body.get("target", "").strip() or "--all"
-    allowed = {
-        "restart_kvm": ["knot", "kvm", "restart"],
-        "screen_lock": ["knot", "screen", "lock", target],
-        "screen_unlock": ["knot", "screen", "unlock", target],
-        "screen_status": ["knot", "screen", "status", target],
-        "doctor": ["knot", "doctor", target],
-    }
-    if action not in allowed:
-        handler._send_error(f"Unsupported action '{action}'. Allowed: {list(allowed.keys())}", 400)
-        return
-
-    cmd = list(allowed[action])
-    cmd[0] = shutil.which("knot") or os.path.join(KNOT_ROOT, "bin", "knot")
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=45.0, check=False)
-        output = proc.stdout + (("\n" + proc.stderr) if proc.stderr else "")
-        handler._send_json(
-            {"ok": proc.returncode == 0, "action": action, "target": target, "exit_code": proc.returncode, "output": output.strip()},
-            200,
-        )
-    except subprocess.TimeoutExpired:
-        handler._send_json(
-            {"ok": False, "action": action, "target": target, "exit_code": -1, "output": "Action timed out after 45 seconds"},
-            504,
-        )
-    except OSError as exc:
-        handler._send_json(
-            {"ok": False, "action": action, "target": target, "exit_code": -1, "output": str(exc)},
-            500,
-        )
-
-
 def _post_mesh_exec(handler: Any, _path: str, body: dict[str, Any]) -> None:
     target = (body.get("target") or body.get("node") or "").strip()
     command = body.get("command", "").strip()
@@ -390,118 +338,7 @@ def _post_mesh_exec(handler: Any, _path: str, body: dict[str, Any]) -> None:
         )
 
 
-def _post_projects(handler: Any, _path: str, body: dict[str, Any]) -> None:
-    pid = body.get("id", "").strip() or str(uuid.uuid4())
-    proj = handler.db.create_project(
-        project_id=pid,
-        name=body.get("name", pid).strip() or pid,
-        description=body.get("description", "").strip(),
-        folders=body.get("folders", []),
-    )
-    handler._send_json(proj, 201)
-
-
-def _post_council(handler: Any, path: str, body: dict[str, Any]) -> None:
-    if path == "/council/threads":
-        tid = body.get("id", "").strip() or str(uuid.uuid4())
-        res = handler.db.create_council_thread(
-            tid,
-            body.get("run_id", tid).strip(),
-            body.get("title", tid).strip(),
-            body.get("body", "").strip(),
-            body.get("category", "general").strip(),
-            body.get("url", f"knot://mesh/council/{tid}").strip(),
-        )
-        handler._send_json(res, 201)
-        return
-
-    tid = path.replace("/council/threads/", "", 1).replace("/reply", "").strip()
-    msg_id = (
-        body.get("id", "").strip()
-        or f"msg_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-    )
-    run_id = body.get("run_id", tid).strip()
-    node_id = body.get("node_id", "desktop").strip()
-    status = body.get("status", "PROGRESS").strip()
-    res = handler.db.post_council_message(
-        msg_id, tid, run_id, node_id, status, body.get("body", "").strip(), body.get("created_at", "").strip()
-    )
-    try:
-        pub_fn = resolve_hub_attr("publish_strand_event", publish_strand_event)
-        pub_fn({
-            "run_id": run_id,
-            "node_id": node_id,
-            "event": "ACK",
-            "details": {"status": status, "msg_id": msg_id, "thread_id": tid},
-        })
-    except (ValueError, TypeError, OSError) as exc:
-        sys.stderr.write(f"[knot-hub] Failed to publish council reply strand event: {exc}\n")
-    handler._send_json(res, 201)
-
-
-def _post_topology_identify(handler: Any, _path: str, body: Any) -> None:
-    if not isinstance(body, dict):
-        handler._send_error("Request body must be a JSON object", 400)
-        return
-    bg = str(body.get("bg", "white")).strip().lower()
-    if bg not in ("white", "black", "neon"):
-        bg = "white"
-    try:
-        duration = max(1, min(120, int(body.get("duration", 15))))
-    except (ValueError, TypeError):
-        handler._send_error("Field 'duration' must be an integer", 400)
-        return
-    payload = {"bg": bg, "duration": duration, "timestamp": int(time.time())}
-    broadcast_event("display_identify", payload)
-    handler._send_json({"ok": True, **payload}, 200)
-
-
-def _post_topology(handler: Any, path: str, body: dict[str, Any]) -> None:
-    if path == "/topology/align":
-        knot_bin = shutil.which("knot") or os.path.expanduser("~/.local/bin/knot")
-        if knot_bin and os.path.exists(knot_bin):
-            res = subprocess.run([knot_bin, "topology", "align-internal"], capture_output=True, text=True, check=False)
-        else:
-            topo_script = os.path.join(REPO_ROOT, "core/modules/topology.sh")
-            res = subprocess.run(
-                ["bash", "-c", f"source {topo_script} && topology_align_internal"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-        handler._send_json({"ok": res.returncode == 0, "output": res.stdout, "error": res.stderr}, 200 if res.returncode == 0 else 500)
-        return
-
-    anchor = body.get("anchor")
-    if not anchor:
-        handler._send_error("Field 'anchor' is required", 400)
-        return
-    active_swarm, _ = get_active_swarm_info()
-    swarm_dir = os.path.expanduser(f"~/.config/knot/swarms/{active_swarm}")
-    topo_path = os.path.join(swarm_dir, "topology.json")
-    topo_data = {
-        "anchor": anchor,
-        "screens": body.get("screens", []),
-        "layout": body.get("layout", {}),
-        "locked": bool(body.get("locked", False)),
-    }
-    os.makedirs(os.path.dirname(topo_path), exist_ok=True)
-    with open(topo_path, "w", encoding="utf-8") as handle:
-        json.dump(topo_data, handle, indent=2)
-
-    recompiled = recompile_and_restart_deskflow(
-        topo_path=topo_path,
-        nodes_dir=os.path.join(swarm_dir, "nodes"),
-        mode="locked" if topo_data["locked"] else "unlocked",
-        restart_stripd=True,
-    )
-    broadcast_event("topology_updated", topo_data)
-    handler._send_json({"ok": True, "recompiled": recompiled, "topology": topo_data})
-
-
 POST_ROUTES: dict[str, PostHandlerFn] = {
-    "/strand/event": _post_strand_event,
-    "/strand/events": _post_strand_event,
     "/swarm/enroll/invite": _post_enroll,
     "/swarm/enroll/rendezvous/wait": _post_enroll,
     "/swarm/enroll/join": _post_enroll,
@@ -518,13 +355,7 @@ POST_ROUTES: dict[str, PostHandlerFn] = {
     "/swarm/wake": _post_swarm_control,
     "/swarm/sleep-allow": _post_swarm_control,
     "/swarm/model": _post_swarm_control,
-    "/mesh/action": _post_mesh_action,
     "/mesh/exec": _post_mesh_exec,
-    "/projects": _post_projects,
-    "/council/threads": _post_council,
-    "/topology": _post_topology,
-    "/topology/align": _post_topology,
-    "/topology/identify": _post_topology_identify,
 }
 
 
@@ -534,7 +365,4 @@ def dispatch_post(handler: Any, path: str, body: Any) -> None:
     if exact_fn is not None:
         exact_fn(handler, path, body)
         return
-    if path.startswith("/council/threads/") and path.endswith("/reply"):
-        _post_council(handler, path, body)
-    else:
-        handler._send_error("Not found", 404)
+    handler._send_error("Not found", 404)
