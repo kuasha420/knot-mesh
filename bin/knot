@@ -27,7 +27,6 @@ source "$KNOT_ROOT/core/modules/hub.sh"
 source "$KNOT_ROOT/core/modules/shutdown.sh"
 source "$KNOT_ROOT/core/modules/topology.sh"
 source "$KNOT_ROOT/core/modules/swarm_sync.sh"
-source "$KNOT_ROOT/core/modules/council.sh"
 source "$KNOT_ROOT/core/modules/node.sh"
 
 knot_list_swarm_nodes() {
@@ -241,7 +240,7 @@ cmd_sync() {
         echo "  knot sync <node_id> [options]       Synchronize configuration to a specific Strand"
         echo ""
         echo "Options:"
-        echo "  --dev          Development mode: auto-heal symlinks, global hooks, Antigravity settings & drift"
+        echo "  --dev          Development mode: auto-heal symlinks, stale skills, Antigravity settings & drift"
         echo "  --mirrors      Distribute optimized pacman mirrorlist (/etc/pacman.d/mirrorlist) across Strands"
         echo "  --terminfo     Synchronize active terminal terminfo definition to Strands"
         echo "  --force-prod   Bypass development lockout to run production sync on a dev node"
@@ -564,17 +563,6 @@ cmd_status() {
   fi
 }
 
-cmd_ledger() {
-  if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-    echo "Usage: knot ledger [generate] [--json] [--swarm <swarm_id>]"
-    echo "Expose deterministic machine-readable cluster health metrics."
-    return 0
-  fi
-  source "$KNOT_ROOT/core/modules/telemetry.sh"
-  telemetry_ledger_generate "$@"
-}
-
-
 _knot_resolve_anchor_id() {
   local active_swarm="${1:-$(knot_get_active_swarm)}"
   local anchor_id=""
@@ -677,10 +665,6 @@ cmd_exec() {
   my_host="$(knot_detect_hostname)"
 
   local anchor_env="export KNOT_MESH_ANCHOR=\"$anchor_id\";"
-  local council_env=""
-  if [ -n "${KNOT_COUNCIL_RUN_ID:-}" ]; then
-    council_env="export KNOT_RUN_ID=\"$KNOT_COUNCIL_RUN_ID\"; export KNOT_COUNCIL_RUN_ID=\"$KNOT_COUNCIL_RUN_ID\";"
-  fi
   local term_env='TERM_CAND="${TERM:-xterm-256color}"; if ! _ti="$(infocmp "$TERM_CAND" 2>&1)"; then TERM_CAND="xterm-256color"; fi; unset _ti; export TERM="$TERM_CAND"; export COLORTERM="${COLORTERM:-truecolor}";'
 
 
@@ -710,7 +694,7 @@ cmd_exec() {
         else
           target_hub_url="${KNOT_HUB_URL:-https://${anchor_host}:${hub_port}}"
         fi
-        local remote_cmd="$term_env export PATH=\"\$HOME/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:\$PATH\"; export KNOT_NODE_ID=\"$id\"; export KNOT_HUB_URL=\"$target_hub_url\"; $anchor_env $council_env $cmd"
+        local remote_cmd="$term_env export PATH=\"\$HOME/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:\$PATH\"; export KNOT_NODE_ID=\"$id\"; export KNOT_HUB_URL=\"$target_hub_url\"; $anchor_env $cmd"
 
         (
           set +e
@@ -782,7 +766,7 @@ cmd_exec() {
         else
           target_hub_url="${KNOT_HUB_URL:-https://${anchor_host}:${hub_port}}"
         fi
-        local remote_cmd="$term_env export PATH=\"\$HOME/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:\$PATH\"; export KNOT_NODE_ID=\"$id\"; export KNOT_HUB_URL=\"$target_hub_url\"; $anchor_env $council_env $cmd"
+        local remote_cmd="$term_env export PATH=\"\$HOME/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:\$PATH\"; export KNOT_NODE_ID=\"$id\"; export KNOT_HUB_URL=\"$target_hub_url\"; $anchor_env $cmd"
 
         local e_out=""
         if [ "$id" = "$my_node_id" ] || [ "$host" = "$my_host" ]; then
@@ -848,7 +832,7 @@ cmd_exec() {
     else
       target_hub_url="${KNOT_HUB_URL:-https://${anchor_host}:${hub_port}}"
     fi
-    local remote_cmd="$term_env export PATH=\"\$HOME/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:\$PATH\"; export KNOT_NODE_ID=\"$target_nid\"; export KNOT_HUB_URL=\"$target_hub_url\"; $anchor_env $council_env $cmd"
+    local remote_cmd="$term_env export PATH=\"\$HOME/.local/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:\$PATH\"; export KNOT_NODE_ID=\"$target_nid\"; export KNOT_HUB_URL=\"$target_hub_url\"; $anchor_env $cmd"
 
     if [ "$parallel" -eq 1 ]; then
       (
@@ -906,7 +890,6 @@ cmd_socket() {
     echo "Usage: knot socket <status|cleanup>"
     return 0
   fi
-  source "$KNOT_ROOT/core/modules/ssh.sh"
   local action="${1:-status}"
   case "$action" in
     status)
@@ -1000,19 +983,15 @@ cmd_kvm() {
       knot_log_ok "Deskflow KVM restarted."
       ;;
     lock)
-      source "$KNOT_ROOT/core/modules/deskflow.sh"
       deskflow_set_lock "locked"
       ;;
     unlock)
-      source "$KNOT_ROOT/core/modules/deskflow.sh"
       deskflow_set_lock "unlocked"
       ;;
     lock-toggle|toggle-lock)
-      source "$KNOT_ROOT/core/modules/deskflow.sh"
       deskflow_set_lock "toggle"
       ;;
     status)
-      source "$KNOT_ROOT/core/modules/deskflow.sh"
       local lock_status
       lock_status="$(deskflow_get_lock)"
       if [ "$lock_status" = "locked" ]; then
@@ -1078,42 +1057,6 @@ cmd_doctor() {
   fi
 }
 
-cmd_council() {
-  if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-    echo "Usage: knot council <start|resume|status|reply|list|attach|reconcile|steer|db|board|heal|copy|clean|kill|audit|sync> [options]"
-    return 0
-  fi
-  local action="${1:-start}"
-  if [ $# -gt 0 ]; then shift; fi
-
-  case "$action" in
-    start) council_start "$@" ;;
-    resume) council_resume "$@" ;;
-    status) council_status "$@" ;;
-    reply) council_reply "$@" ;;
-    list) council_list "$@" ;;
-    attach) council_attach "$@" ;;
-    reconcile) council_reconcile "$@" ;;
-    copy) council_copy "$@" ;;
-    clean) council_clean "$@" ;;
-    kill) council_kill "$@" ;;
-    steer) council_steer "$@" ;;
-    db) council_db "$@" ;;
-    board|live|viewer) council_board "$@" ;;
-    heal) council_heal "$@" ;;
-    audit) bash "$KNOT_ROOT/runtime/skills/swarm-council/scripts/audit_tools.sh" "$@" ;;
-    sync) bash "$KNOT_ROOT/runtime/skills/swarm-council/scripts/project_sync.sh" "$@" ;;
-    -h|--help)
-      echo "Usage: knot council <start|resume|status|reply|list|attach|reconcile|steer|db|board|heal|copy|clean|kill|audit|sync> [options]"
-      return 0
-      ;;
-    *)
-      echo "Usage: knot council <start|resume|status|reply|list|attach|reconcile|steer|db|board|heal|copy|clean|kill|audit|sync> [options]" >&2
-      return 1
-      ;;
-  esac
-}
-
 cmd_color() {
   python3 "$KNOT_ROOT/core/palette.py" "$@"
 }
@@ -1124,7 +1067,7 @@ cmd_quota() {
 
 cmd_swarm() {
   if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-    echo "Usage: knot swarm <status|auth [options]|wave <wave_id> [--with-ladder]|switch <swarm_id>>"
+    echo "Usage: knot swarm <status|auth [options]|switch <swarm_id>>"
     return 0
   fi
   local action="${1:-status}"
@@ -1227,82 +1170,12 @@ cmd_swarm() {
     auth)
       cmd_auth "$@"
       ;;
-    wave)
-      if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-        echo "Usage: knot swarm wave <wave_id> [--with-ladder] [--dry-run]"
-        echo ""
-        echo "Close or advance a campaign wave across the swarm, optionally invoking"
-        echo "the PSL 6-stage Software Ladder to audit integrated feature PRs on Anchor."
-        return 0
-      fi
-      local wave_id="${1:-}"
-      if [ -z "$wave_id" ]; then
-        knot_log_err "Usage: knot swarm wave <wave_id> [--with-ladder] [--dry-run]"
-        return 1
-      fi
-      shift
-      local with_ladder=0
-      local dry_run=0
-      while [ $# -gt 0 ]; do
-        case "$1" in
-          --with-ladder) with_ladder=1; shift ;;
-          --dry-run) dry_run=1; shift ;;
-          *) shift ;;
-        esac
-      done
-
-      knot_log_info "Processing Swarm Campaign Wave '$wave_id'..."
-      if [ $with_ladder -eq 1 ]; then
-        knot_log_info "Staging PSL Software Quality Ladder verification for Wave '$wave_id'..."
-        local user_home
-        user_home="$(knot_detect_user_home)"
-        local art_dir="$KNOT_ROOT/.agents/artifacts"
-        mkdir -p "$art_dir" "$user_home/.config/knot/missions/$wave_id"
-        local plan_file="$art_dir/phase_swarm_audit_plan.md"
-        local mission_plan="$user_home/.config/knot/missions/$wave_id/phase_swarm_audit_plan.md"
-
-        cat << EOF_PLAN > "$plan_file"
-# Swarm Wave Integration & SWE Audit Plan: Wave $wave_id
-Generated: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
-
-## 1. Demarcation & Scope
-- **Physical Hardware Orchestration**: Knot Swarm multi-node execution (@desktop, @laptop, @rog-ally, @steamdeck)
-- **Quality Assurance**: Anchor local in-process PSL 6-Stage Software Ladder
-
-## 2. 6-Stage Software Ladder Execution Checklist
-- [x] **Stage 1 (Plan Validation)**: Audit plan staged & locked in $plan_file
-- [ ] **Stage 2 (Executioner)**: Integrated git diffs and worktree merge check
-- [ ] **Stage 3 (Hammer Review)**: Ruthless PSL review against the 5 Ground Rules (Zero error swallowing, hermetic clean-room)
-- [ ] **Stage 4 (Custodian Commit Gate)**: DRY audit, cryptographic commit sign-off
-- [ ] **Stage 5 (Auditor QA)**: Hermetic automated verification (<1.0s benchmark, zero regression)
-- [ ] **Stage 6 (Coordinator Archival)**: Operator ledger compaction & git milestone closure
-EOF_PLAN
-        cp -f "$plan_file" "$mission_plan"
-
-        if [ $dry_run -eq 1 ]; then
-          echo "{\"wave_id\": \"$wave_id\", \"with_ladder\": true, \"plan\": \"$plan_file\", \"status\": \"staged\"}"
-          return 0
-        fi
-
-        knot_log_info "Executing Stage 3-5 PSL Verification..."
-        if [ -f "$KNOT_ROOT/tests/test_psl_integrity.sh" ]; then
-          bash "$KNOT_ROOT/tests/test_psl_integrity.sh"
-        fi
-        knot_log_ok "Wave '$wave_id' verified via PSL Software Ladder (--with-ladder)."
-      else
-        if [ $dry_run -eq 1 ]; then
-          echo "{\"wave_id\": \"$wave_id\", \"with_ladder\": false, \"status\": \"staged\"}"
-          return 0
-        fi
-        knot_log_ok "Wave '$wave_id' completed without software ladder."
-      fi
-      ;;
     -h|--help)
-      echo "Usage: knot swarm <status|auth [options]|wave <wave_id> [--with-ladder]|switch <swarm_id>>"
+      echo "Usage: knot swarm <status|auth [options]|switch <swarm_id>>"
       return 0
       ;;
     *)
-      echo "Usage: knot swarm <status|auth [options]|wave <wave_id> [--with-ladder]|switch <swarm_id>>" >&2
+      echo "Usage: knot swarm <status|auth [options]|switch <swarm_id>>" >&2
       return 1
       ;;
   esac
@@ -1374,10 +1247,9 @@ cmd_kdeconnect() {
 
 cmd_display() {
   if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-    echo "Usage: knot display <status [<node>]|extend <node>|stop [<node>]|toggle-kvm [<node>]|launch <node> <preset|cmd>|capture-fleet [--node <node|--all>]|vmon <status|start|stop>>"
+    echo "Usage: knot display <status [<node>]|extend <node>|stop [<node>]|toggle-kvm [<node>]|vmon <status|start|stop>>"
     return 0
   fi
-  source "$KNOT_ROOT/core/modules/display.sh"
   if [ -f "$KNOT_ROOT/core/modules/vmon.sh" ]; then
     source "$KNOT_ROOT/core/modules/vmon.sh"
   fi
@@ -1421,21 +1293,15 @@ cmd_display() {
           ;;
       esac
       ;;
-    launch)
-      display_launch_app "$@"
-      ;;
-    capture-fleet|capture)
-      display_capture_fleet "$@"
-      ;;
     toggle-kvm|kvm-toggle|toggle)
       deskflow_toggle_mute_node "$@"
       ;;
     -h|--help)
-      echo "Usage: knot display <status [<node>]|extend <node>|stop [<node>]|toggle-kvm [<node>]|launch <node> <preset|cmd>|capture-fleet [--node <node|--all>]|vmon <status|start|stop>>"
+      echo "Usage: knot display <status [<node>]|extend <node>|stop [<node>]|toggle-kvm [<node>]|vmon <status|start|stop>>"
       return 0
       ;;
     *)
-      echo "Usage: knot display <status [<node>]|extend <node>|stop [<node>]|toggle-kvm [<node>]|launch <node> <preset|cmd>|capture-fleet [--node <node|--all>]|vmon <status|start|stop>>" >&2
+      echo "Usage: knot display <status [<node>]|extend <node>|stop [<node>]|toggle-kvm [<node>]|vmon <status|start|stop>>" >&2
       return 1
       ;;
   esac
@@ -1481,29 +1347,6 @@ cmd_clip() {
       ;;
   esac
 }
-
-cmd_kafe() {
-  if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
-    echo "Usage: knot kafe [dev|web|desktop]"
-    return 0
-  fi
-  local action="${1:-}"
-  case "$action" in
-    ""|open|dev|web|desktop|tauri|build)
-      knot_log_info "Knot Kafe (GUI cockpit) has been quarantined to 'labs/kafe/'."
-      echo "To develop or run Knot Kafe locally:"
-      echo "  1. Web frontend:  pnpm --dir \"$KNOT_ROOT/labs/kafe/web\" dev"
-      echo "  2. Tauri desktop: cd \"$KNOT_ROOT/labs/kafe/src-tauri\" && cargo tauri dev"
-      return 0
-      ;;
-    *)
-      knot_log_err "Unknown action '$action' for 'knot kafe'. Knot Kafe is quarantined in 'labs/kafe/'."
-      echo "Usage: knot kafe [dev|web|desktop]" >&2
-      return 1
-      ;;
-  esac
-}
-
 
 cmd_autologin() {
   if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
@@ -1827,7 +1670,7 @@ cmd_update_dev() {
       ln -sf "$b" "$user_home/.local/bin/$(basename "$b")"
     done
 
-    # Heal global Antigravity skills symlinks
+    # Heal global Antigravity skills symlinks and prune dangling retired links
     if [ -d "$KNOT_ROOT/runtime/skills" ]; then
       mkdir -p "$user_home/.gemini/config/skills"
       for s in "$KNOT_ROOT/runtime/skills"/*; do
@@ -1836,6 +1679,8 @@ cmd_update_dev() {
         ln -sfn "$s" "$user_home/.gemini/config/skills/$s_name"
       done
     fi
+    swarm_sync_prune_stale_skills "$user_home/.gemini/config/skills" "$KNOT_ROOT"
+    swarm_sync_cleanup_legacy_hooks "$user_home"
 
     # Restart worker services safely without dropping KVM
     knot_log_info "Refreshing worker services on $my_host (preserving KVM)..."
@@ -1933,6 +1778,41 @@ cmd_update_dev() {
           s_name="$(basename "$s")"
           ln -sfn "$s" "$HOME/.gemini/config/skills/$s_name"
         done
+      fi
+      if [ -d "$HOME/.gemini/config/skills" ]; then
+        for link in "$HOME/.gemini/config/skills"/*; do
+          [ -L "$link" ] || continue
+          if [ ! -e "$link" ]; then
+            link_target="$(readlink "$link")"
+            case "$link_target" in
+              "$DEV_DIR/runtime/skills/"*|*"/runtime/skills/"*)
+                rm -f "$link"
+                echo "  [✓] Pruned stale skill symlink: $(basename "$link")"
+                ;;
+            esac
+          fi
+        done
+      fi
+      if [ -f "$HOME/.gemini/config/hooks.json" ]; then
+        python3 - "$HOME/.gemini/config/hooks.json" << "PY_HOOKS"
+import json, os, sys
+hooks_path = sys.argv[1]
+try:
+    with open(hooks_path, "r", encoding="utf-8") as f:
+        hdata = json.load(f)
+    if isinstance(hdata, dict):
+        legacy_keys = [k for k, v in hdata.items() if "council_hook.py" in json.dumps(v)]
+        if legacy_keys:
+            for k in legacy_keys:
+                del hdata[k]
+            if not hdata:
+                os.remove(hooks_path)
+            else:
+                with open(hooks_path, "w", encoding="utf-8") as f:
+                    json.dump(hdata, f, indent=2)
+except (OSError, ValueError) as _err:
+    sys.stderr.write(f"Notice: [update-dev] Failed inspecting {hooks_path}: {_err}\n")
+PY_HOOKS
       fi
 
       systemctl --user daemon-reload
@@ -2527,10 +2407,6 @@ case "${1:-}" in
     shift
     cmd_display "$@"
     ;;
-  council)
-    shift
-    cmd_council "$@"
-    ;;
   swarm)
     shift
     cmd_swarm "$@"
@@ -2559,10 +2435,6 @@ case "${1:-}" in
     shift
     cmd_task "$@"
     ;;
-  project)
-    shift
-    cmd_project "$@"
-    ;;
   sleep)
     shift
     cmd_sleep "$@"
@@ -2570,10 +2442,6 @@ case "${1:-}" in
   clip)
     shift
     cmd_clip "$@"
-    ;;
-  kafe)
-    shift
-    cmd_kafe "$@"
     ;;
   doctor)
     shift
@@ -2591,10 +2459,6 @@ case "${1:-}" in
     shift
     cmd_socket "$@"
     ;;
-  ledger)
-    shift
-    cmd_ledger "$@"
-    ;;
   -h|--help|help|"")
     echo -e "${C_BOLD}Knot - Multi-Device Mesh Orchestrator${C_RESET}"
     echo "Usage:"
@@ -2606,18 +2470,14 @@ case "${1:-}" in
     echo "  knot sync [--all | <node_id>] [--dev] Reconcile keys, configs, layout, or heal dev drift"
     echo "  knot resolve <node_id> [port] Resolve active IP across 3 tiers"
     echo "  knot status                   Show live status of all mesh nodes"
-    echo "  knot ledger generate [--json] Deterministic machine-readable cluster health ledger"
-    echo "  knot council <start|resume|status|reply|list|attach|reconcile|steer|db|board|heal|copy|clean|kill|audit|sync> Out-of-band multi-agent swarm coordination"
-    echo "  knot swarm [status|auth|wave|switch] Manage Antigravity AI agents across the mesh"
+    echo "  knot swarm [status|auth|switch] Manage Antigravity AI agents across the mesh"
     echo "  knot quota [node|--all]       Show real-time 5h & weekly model quota limits"
     echo "  knot auth [<node_id>|--all] <login|import|list|status|switch|remove|test-lock> Manage profiles & authentication"
     echo "  knot hub <start|stop|restart|status|logs> Manage Blackboard Hub daemon"
     echo "  knot agent <start|stop|restart|status|logs> Manage Worker Agent daemon"
     echo "  knot task <post|list|batch|get|wait|watch> Manage Linda Tuplespace tasks"
-    echo "  knot project <list|get>       Manage native Antigravity multi-folder projects"
     echo "  knot worktree <add|remove|list|normalize|provision|rebase-mesh> Cross-node git worktrees & parallel landing arbiter"
     echo "  knot sleep <status|prevent|allow> Enforce wholesale prevent-sleep on AC power"
-    echo "  knot kafe [dev]               Knot Kommand Kafe cockpit (quarantined in labs/kafe/)"
     echo "  knot doctor [node|--all]      Diagnose mesh, KVM, and portal health"
     echo "  knot shutdown [target] [opt]  Graceful swarm-wide shutdown or reboot (--all, -d, -r, -c)"
     echo "  knot exec [-P] <target|--all> <cmd> Run commands across mesh nodes (supports -P/--parallel)"
@@ -2627,7 +2487,7 @@ case "${1:-}" in
     echo "  knot autologin [status|check|doctor|migrate-dm|local|reconcile|fix-kwallet|purge-stale|configure-timer] Manage auto-login"
     echo "  knot kdeconnect <status|sync|pair|reconcile|share|sync-clipboard|test-clipboard|prune-stale> Manage KDE Connect mesh clipboard & virtual displays"
     echo "  knot clip <sync|test|get|set> Manage Wayland & full-mesh clipboard synchronization"
-    echo "  knot display <status|extend|stop|launch|capture-fleet> Manage Wayland cockpits & virtual display extension"
+    echo "  knot display <status|extend|stop|toggle-kvm|vmon> Manage Wayland virtual display extension & KVM mute"
     echo "  knot mcp <gateway|sync|status> Manage Model Context Protocol (MCP) server & gateway"
     echo "  knot color [get|set|list]     Manage terminal colors and node palette"
     exit 0

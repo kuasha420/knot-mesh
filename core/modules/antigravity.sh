@@ -360,7 +360,7 @@ antigravity_onboard() {
   if antigravity_check_auth_local; then
     knot_log_ok "Antigravity CLI authentication verified successfully!"
   else
-    knot_log_warn "Antigravity CLI authentication could not be verified automatically. You can test later with 'knot swarm test local'."
+    knot_log_warn "Antigravity CLI authentication could not be verified automatically. You can check later with 'knot swarm status'."
   fi
 }
 
@@ -564,89 +564,6 @@ antigravity_swarm_status() {
       printf "%-12s %-16s %-12b %-25b %-12s\n" "$id" "$host" "$ver" "$auth_status" "$latency"
     done
   done
-}
-
-# Run a live test prompt across target node or all nodes
-antigravity_swarm_test() {
-  local target="${1:-all}"
-  local prompt="${2:-Say hello from your node name in 4 words}"
-
-  if [ "$target" = "-h" ] || [ "$target" = "--help" ]; then
-    echo "Usage: knot swarm test [node|--all] [prompt]"
-    return 0
-  fi
-
-  if [ "$target" = "all" ] || [ "$target" = "--all" ]; then
-    local nodes_dirs=()
-    local primary_dir=""
-    if primary_dir="$(knot_get_nodes_dir)" && [ -d "$primary_dir" ]; then
-      nodes_dirs+=("$primary_dir")
-    fi
-    local user_home
-    user_home="$(knot_detect_user_home)"
-    for d in "$user_home/.config/knot/swarms"/*/nodes /etc/knot/swarms.d/*/nodes; do
-      [ -d "$d" ] || continue
-      if [[ ! " ${nodes_dirs[*]} " =~ " ${d} " ]]; then
-        nodes_dirs+=("$d")
-      fi
-    done
-
-    local seen_nodes=()
-    for ndir in "${nodes_dirs[@]}"; do
-      for manifest in "$ndir/"*.json; do
-        [ -e "$manifest" ] || continue
-        local id
-        id="$(awk -F'"' '/"id":/ {print $4}' "$manifest")"
-        [ -n "$id" ] || continue
-        if [[ " ${seen_nodes[*]:-} " =~ " ${id} " ]]; then continue; fi
-        seen_nodes+=("$id")
-        antigravity_swarm_test "$id" "$prompt"
-      done
-    done
-    return 0
-  fi
-
-  knot_log_info "Dispatching test prompt to node '$target'..."
-  echo -e "  Prompt: ${C_CYAN}\"$prompt\"${C_RESET}"
-
-  local raw_out="" rc=0 start_ts end_ts
-  start_ts="$(date +%s%N)"
-  raw_out="$(antigravity_exec_node "$target" "$prompt" 2>&1)" || rc=$?
-  end_ts="$(date +%s%N)"
-  local total_sec
-  total_sec="$(awk "BEGIN {printf \"%.2f\", ($end_ts - $start_ts) / 1000000000}")"
-
-  local json_line
-  json_line="$(echo "$raw_out" | grep -E '^\{.*"status":' | tail -n1)"
-
-  if [ $rc -eq 0 ] && echo "$raw_out" | grep -q '"status":[[:space:]]*"SUCCESS"'; then
-    local response dur in_tok out_tok total_tok cid
-    if command -v jq >/dev/null && [ -n "$json_line" ]; then
-      response="$(echo "$json_line" | jq -r '.response // ""')"
-      dur="$(echo "$json_line" | jq -r '(.duration_seconds // 0) | tostring' | awk '{printf "%.2fs", $1}')"
-      in_tok="$(echo "$json_line" | jq -r '.usage.input_tokens // "?"')"
-      out_tok="$(echo "$json_line" | jq -r '.usage.output_tokens // "?"')"
-      total_tok="$(echo "$json_line" | jq -r '.usage.total_tokens // "?"')"
-      cid="$(echo "$json_line" | jq -r '.conversation_id // "none"')"
-    else
-      response="$(echo "$raw_out" | grep -o '"response":[[:space:]]*"[^"]*"' | sed 's/"response":[[:space:]]*"//;s/"$//;s/\\n//g')"
-      dur="$(echo "$raw_out" | grep -o '"duration_seconds":[0-9.]*' | cut -d: -f2 | awk '{printf "%.2fs", $1}')"
-      in_tok="$(echo "$raw_out" | grep -o '"input_tokens":[0-9]*' | cut -d: -f2)"
-      out_tok="$(echo "$raw_out" | grep -o '"output_tokens":[0-9]*' | cut -d: -f2)"
-      total_tok="$(echo "$raw_out" | grep -o '"total_tokens":[0-9]*' | cut -d: -f2)"
-      cid="$(echo "$raw_out" | grep -o '"conversation_id":[[:space:]]*"[^"]*"' | cut -d'"' -f4)"
-    fi
-
-    knot_log_ok "Node '$target' responded successfully!"
-    echo -e "  Response:\n${C_GREEN}$response${C_RESET}"
-    echo -e "  Latency:    ${C_YELLOW}${dur:-${total_sec}s}${C_RESET} (roundtrip: ${total_sec}s)"
-    echo -e "  Tokens:     in: ${in_tok:-?} | out: ${out_tok:-?} | total: ${total_tok:-?}"
-    echo -e "  Session ID: ${cid:-none}"
-  else
-    knot_log_err "Node '$target' failed test execution (exit code $rc):"
-    echo "$raw_out"
-    return 1
-  fi
 }
 
 # Display model quotas across the mesh

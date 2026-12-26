@@ -337,7 +337,7 @@ TOPO_EOF
         echo -e "  ${C_YELLOW}[!] Notice: Could not sync Knot MCP gateway: ${mcp_out}${C_RESET}"
       fi
     fi
-    local gemini_skills="${home}/.gemini/antigravity/skills"
+    local gemini_skills="${home}/.gemini/config/skills"
     mkdir -p "$gemini_skills"
     if [ -d "$KNOT_ROOT/runtime/skills" ]; then
       for s in "$KNOT_ROOT/runtime/skills"/*; do
@@ -809,7 +809,7 @@ JOIN_HELP
         echo -e "  ${C_YELLOW}[!] Notice: Could not sync Knot MCP gateway: ${mcp_out}${C_RESET}"
       fi
     fi
-    local gemini_skills="${HOME}/.gemini/antigravity/skills"
+    local gemini_skills="${HOME}/.gemini/config/skills"
     mkdir -p "$gemini_skills"
     if [ -d "$KNOT_ROOT/runtime/skills" ]; then
       for s in "$KNOT_ROOT/runtime/skills"/*; do

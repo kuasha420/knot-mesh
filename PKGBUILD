@@ -28,8 +28,6 @@ optdepends=(
     'krdc: Wayland remote desktop client for Virtual Monitor rendering (client)'
     'freerdp: RDP protocol engine for KRDC'
     'ncurses: Terminal terminfo compiler and infocmp database tools'
-    'kitty>=0.26: GPU-accelerated terminal multiplexer for Swarm Council Confluence cockpits'
-    'kitty-terminfo: Terminal terminfo definitions for kitty remote control'
     'flatpak: Managing Wayland remote desktop portal permissions for Deskflow'
     'socat: Bidirectional socket proxying and sub-second port probing for SSH ProxyCommand'
     'openbsd-netcat: Fast zero-I/O port scanning and SSH proxy command transport'

@@ -480,6 +480,56 @@ except Exception as e:
   return 0
 }
 
+# Prune dangling symlinks in skills_dir whose targets pointed into runtime/skills/
+swarm_sync_prune_stale_skills() {
+  local skills_dir="$1"
+  local repo_root="${2:-$KNOT_ROOT}"
+
+  [ -d "$skills_dir" ] || return 0
+  local link=""
+  for link in "$skills_dir"/*; do
+    [ -L "$link" ] || continue
+    if [ ! -e "$link" ]; then
+      local link_target=""
+      link_target="$(readlink "$link")"
+      case "$link_target" in
+        "$repo_root/runtime/skills/"*|*"/runtime/skills/"*)
+          rm -f "$link"
+          knot_log_info "Pruned stale skill symlink: $(basename "$link")"
+          ;;
+      esac
+    fi
+  done
+}
+
+# Remove legacy council_hook.py entries from ~/.gemini/config/hooks.json (deleting the file if empty)
+swarm_sync_cleanup_legacy_hooks() {
+  local user_home="$1"
+  local hooks_path="$user_home/.gemini/config/hooks.json"
+
+  [ -f "$hooks_path" ] || return 0
+  python3 - "$hooks_path" << 'PY_HOOKS_EOF'
+import json, os, sys
+
+hooks_path = sys.argv[1]
+try:
+    with open(hooks_path, "r", encoding="utf-8") as f:
+        hdata = json.load(f)
+    if isinstance(hdata, dict):
+        legacy_keys = [k for k, v in hdata.items() if "council_hook.py" in json.dumps(v)]
+        if legacy_keys:
+            for k in legacy_keys:
+                del hdata[k]
+            if not hdata:
+                os.remove(hooks_path)
+            else:
+                with open(hooks_path, "w", encoding="utf-8") as f:
+                    json.dump(hdata, f, indent=2)
+except (OSError, ValueError) as _err:
+    sys.stderr.write(f"Notice: [swarm_sync] Failed inspecting {hooks_path}: {_err}\n")
+PY_HOOKS_EOF
+}
+
 # Heals development configuration drift on the local node
 swarm_sync_dev_heal_local() {
   local knot_root="$KNOT_ROOT"
@@ -500,7 +550,7 @@ swarm_sync_dev_heal_local() {
     chmod +x "$b"
   done
 
-  # 3. Global Antigravity skills symlinks
+  # 3. Global Antigravity skills symlinks and dangling link pruning
   mkdir -p "$home/.gemini/config/skills"
   if [ -d "$knot_root/runtime/skills" ]; then
     for s in "$knot_root/runtime/skills"/*; do
@@ -509,23 +559,10 @@ swarm_sync_dev_heal_local() {
       ln -sfn "$s" "$home/.gemini/config/skills/$s_name"
     done
   fi
+  swarm_sync_prune_stale_skills "$home/.gemini/config/skills" "$knot_root"
 
-  # 4. Global Antigravity lifecycle hook: ~/.gemini/config/hooks.json
-  cat << 'EOF_HOOKS' > "$home/.config/knot/hooks.json.tmp"
-{
-  "swarm-council-coordinator": {
-    "PreInvocation": [
-      {
-        "type": "command",
-        "command": "python3 ~/.gemini/config/skills/swarm-council/scripts/council_hook.py",
-        "timeout": 5
-      }
-    ]
-  }
-}
-EOF_HOOKS
-  mv "$home/.config/knot/hooks.json.tmp" "$home/.gemini/config/hooks.json"
-  chmod 644 "$home/.gemini/config/hooks.json"
+  # 4. Clean up legacy council_hook.py entries in ~/.gemini/config/hooks.json
+  swarm_sync_cleanup_legacy_hooks "$home"
 
   # 5. Antigravity settings auto-healing
   python3 - << 'PY_EOF'
@@ -609,24 +646,39 @@ swarm_sync_dev_heal_remote() {
       done
     fi
 
-    cat << "EOF_HOOK" > "$HOME/.gemini/config/hooks.json"
-{
-  "swarm-council-coordinator": {
-    "PreInvocation": [
-      {
-        "type": "command",
-        "command": "python3 ~/.gemini/config/skills/swarm-council/scripts/council_hook.py",
-        "timeout": 5
-      }
-    ]
-  }
-}
-EOF_HOOK
-    chmod 644 "$HOME/.gemini/config/hooks.json"
+    for link in "$HOME/.gemini/config/skills"/*; do
+      [ -L "$link" ] || continue
+      if [ ! -e "$link" ]; then
+        link_target="$(readlink "$link")"
+        case "$link_target" in
+          "$DEV_DIR/runtime/skills/"*|*"/runtime/skills/"*)
+            rm -f "$link"
+            echo "  [✓] Pruned stale skill symlink: $(basename "$link")"
+            ;;
+        esac
+      fi
+    done
 
     python3 - << "PY_INNER"
 import json, os, sys
 home = os.path.expanduser("~")
+hooks_path = os.path.join(home, ".gemini/config/hooks.json")
+if os.path.isfile(hooks_path):
+    try:
+        with open(hooks_path, "r", encoding="utf-8") as f:
+            hdata = json.load(f)
+        if isinstance(hdata, dict):
+            legacy_keys = [k for k, v in hdata.items() if "council_hook.py" in json.dumps(v)]
+            if legacy_keys:
+                for k in legacy_keys:
+                    del hdata[k]
+                if not hdata:
+                    os.remove(hooks_path)
+                else:
+                    with open(hooks_path, "w", encoding="utf-8") as f:
+                        json.dump(hdata, f, indent=2)
+    except (OSError, ValueError) as _err:
+        sys.stderr.write(f"Notice: [swarm_sync] Failed inspecting remote {hooks_path}: {_err}\n")
 p1 = os.path.join(home, ".gemini/config/config.json")
 p2 = os.path.join(home, ".gemini/antigravity-cli/settings.json")
 for p in [p1, p2]:
