@@ -1,39 +1,62 @@
-# Knot Mesh 🪢⚡
+# Knot Mesh
 
 [![Platform: Arch Linux / EndeavourOS](https://img.shields.io/badge/Platform-Arch%20Linux%20%7C%20EndeavourOS-1793d1.svg?style=flat-square&logo=arch-linux)](https://archlinux.org)
 [![Desktop: KDE Plasma 6 Wayland](https://img.shields.io/badge/Desktop-KDE%20Plasma%206%20Wayland-1d99f3.svg?style=flat-square&logo=kde)](https://kde.org/plasma-desktop/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 [![Release: v1.0.0--rc6](https://img.shields.io/badge/Release-v1.0.0--rc6-blue.svg?style=flat-square)](#)
 
-> **Distributed Workspace Mesh for Arch Linux & KDE Plasma 6 Wayland.**  
-> Seamlessly weave multiple Linux workstations, roaming laptops, and handheld gaming PCs into a unified, context-aware physical computing fabric with Wayland-native spatial KVM, zero-prompt AI agent orchestration, and hardware-fenced security.
-
-> **Historical Note**: Knot Mesh is the standalone open-source successor to the private multi-device GitOps prototype `knot`.  
-> Active development and public releases take place exclusively in this repository.
+> **Layer 1/2 Physical Desktop, Wayland KVM, Display & LAN Mesh for Arch Linux & KDE Plasma 6 Wayland.**  
+> Weave multiple Linux workstations, roaming laptops, and handheld PCs into a unified physical workspace substrate — then bridge directly into [`agyis-harness`](https://github.com/kuasha420/agyis-harness) `/fleet` for Layer 3/4 multi-host AI orchestration.
 
 ---
 
-## ⚡ Quickstart
+## Ecosystem Split: Two Clean Layers
 
-Install Knot Mesh on your primary workstation and client devices in seconds:
+Knot Mesh owns the **physical machine, display, input, and LAN substrate**. Multi-host AI agent orchestration lives exclusively in `agyis-harness` Ring 3 `/fleet` and `/fleet-ops`:
+
+| Layer | Owner | Responsibilities |
+| :--- | :--- | :--- |
+| **Layer 1/2: Physical Mesh** | **Knot Mesh** *(this repository)* | Zero-config LAN resolution (`core/resolver.sh`), OpenSSH `ControlMaster` mesh, Wayland Deskflow KVM (`knot-deskflow` + SSH PEM fingerprint sync), virtual monitors (`vmon` / `krdpserver` + KRDC), LayerShell edge strips (`knot-stripd`), lockscreen & advisory autologin sync (`knot-autounlock` / `autologin`), KDE Connect clipboard & reconciliation, roaming shield & PAM sudo gate (`knot-guard`), fleet power (`knot shutdown`), and `knot sync --fleet` (`~/.config/agyis/fleet.json` bridge). |
+| **Layer 3/4: Multi-Host AI** | **`agyis-harness`** (`/fleet`, `/fleet-ops`) | Multi-host AI agents, Fleet Board (`start` / `add` / `post` / `read` / `plan` / `land` / `kill`), `fleet_*` MCP tools, quota gating, LAN worktrees & `sync-git`, and Gate 2 landing. |
+
+The two layers meet at a single non-destructive manifest boundary:
+
+```bash
+knot sync --fleet          # Export Knot node manifests -> ~/.config/agyis/fleet.json (0600)
+agyis fleet status         # Consume the mesh directly in agyis-harness Ring 3
+```
+
+---
+
+## Quickstart
+
+Install Knot Mesh on your primary workstation and client devices:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kuasha420/knot-mesh/main/install.sh | bash
 ```
 
 Bootstrap an Anchor workstation:
+
 ```bash
-knot-installer init --name "Home Studio"
+knot-installer init --name "Home Studio" --id "home"
 ```
 
-Invite laptops and handhelds to the swarm:
+Pair laptops and handhelds into the swarm:
+
 ```bash
 knot-installer invite
 ```
 
+Export the physical mesh to `agyis-harness` `/fleet` (optional, for AI orchestration):
+
+```bash
+knot sync --fleet
+```
+
 ---
 
-## 🖥️ Physical Workspace Topology
+## Physical Workspace Topology
 
 Knot compiles declarative multi-screen layouts with bidirectional edge boundaries, reciprocal fractional spans, and sub-pixel Wayland cursor routing:
 
@@ -58,62 +81,41 @@ Knot compiles declarative multi-screen layouts with bidirectional edge boundarie
 
 ---
 
-## 🏛️ Two-Tier Mesh Architecture
+## Core Capabilities
 
-Knot Mesh decouples physical hardware virtualization from autonomous multi-agent intelligence through a strict two-tier architecture:
+1. **Zero-Config LAN Resolution & SSH Multiplexing**  
+   `core/resolver.sh` resolves canonical node IDs across lease cache, mDNS, declarative IP hints, and hardware MAC ARP scans. Persistent OpenSSH `ControlMaster` sockets (`~/.cache/knot/ssh/cm_%C`) keep `knot exec -P` deterministic and sub-second.
 
-### Tier 1: Device-to-Device (D2D) Physical Workspace Fabric
-The foundational infrastructure plane managing physical machines, hardware network perimeters, displays, and KVM virtualization:
-- **Wayland-Native Spatial KVM**: Sub-pixel cursor routing and dynamic topology compilation powered by Deskflow.
-- **C InputCapture Shim**: Persistent `libinputcapture-persist.so` shim ensuring pointer barrier grabs survive Wayland portal re-initialization and DPMS cycles.
-- **Wayland LayerShell Strips**: Subtle PyQt6 edge indicators (`knot-stripd`) flashing visual transitions across physical monitor edges.
-- **DPMS Auto-Unlock & Non-Destructive Auto-Login**: Advisory, non-destructive session wake and unlock via DPMS and KDE Connect verification without destroying active sessions.
-- **Unified Mesh Clipboard (`knot clip`)**: Instant cross-node clipboard synchronization, get/set, and validation across Wayland and Plasma 6 sessions.
-- **Wayland Virtual Monitor Fabric**: Seamlessly expand the Anchor desktop onto docked handhelds and secondary laptops via KWin Wayland headless outputs + `krdpserver` and KRDC with out-of-band FreeRDP dynamic port pre-trusting (`knot display extend <node_id>`, `knot display stop <node_id>`).
-- **3-Tier Mesh Network Resolver**: Dynamic resolution hierarchy traversing Lease Cache $\to$ mDNS local resolution $\to$ declarative IP hints & MAC ARP fallback.
-- **Hardware-Fenced PAM Sudo Gates**: Real-time CIDR subnet and Default Gateway MAC / BSSID validation (`knot-guard`, `knot-auth-check`).
+2. **Wayland-Native Spatial KVM (`knot-deskflow`)**  
+   Move your mouse and keyboard fluidly across physical machines via Deskflow, a custom C `libportal` InputCapture persistence shim (`libinputcapture-persist.so`), and direct SSH-based Deskflow TLS PEM (`~/.config/Deskflow/tls/deskflow.pem`) fingerprint verification.
 
-### Tier 2: Agent-to-Agent (A2A) Cognitive Swarm Layer
-The autonomous multi-agent intelligence layer orchestrating distributed AI agent instances across the mesh:
-- **Linda Tuplespace & Blackboard Hub**: Distributed state coordination, atomic task leasing, and task fanout via `knot-hub` and `knot-agent`.
-- **Lean Stateless MCP Gateway**: Minimalist, zero-external-dependency Model Context Protocol server (`core/mcp/gateway.py`) exposing the 4 canonical mesh tools (`knot_node_status`, `knot_quota_matrix`, `knot_exec_command`, `knot_swarm_topology`).
-- **Antigravity Subscription & Multi-Tenant Sandboxing**: Local credential sandboxing (`knot auth`), zero network credential transmission, instantaneous atomic profile switching, dynamic quota-tier awareness for frontier Gemini 4 models (`Gemini Neon`, `Gemini Helium`), and live zero-token HUD visualizer (`knot quota live`).
+3. **Virtual Monitor Fabric (`knot display`)**  
+   Expand the Anchor desktop onto docked handhelds or secondary laptops via KWin Wayland headless outputs, `krdpserver`, and fullscreen KRDC with automated FreeRDP port-range certificate pre-trust.
 
----
+4. **Ambient Edge Strips (`knot-stripd`)**  
+   Subtle PyQt6 Wayland LayerShell boundary indicators glow along active screen edges and flash directional cues when the cursor crosses between physical machines.
 
-## 🏛️ The Six Core Pillars
+5. **Unified Clipboard, Lockscreen Sync & Power**  
+   Autonomous KDE Connect pairing and clipboard reconciliation (`knot clip`, `knot kdeconnect`), non-destructive advisory autologin and DPMS wake/unlock (`knot-autounlock`, `knot autologin`), and coordinated fleet shutdown/reboot (`knot shutdown`).
 
-1. **🌐 Zero-Friction Distributed Workspace**  
-   Move your mouse cursor fluidly across physical machines. Leverages Deskflow with a custom C `libportal` InputCapture shim tailored specifically for KWin Wayland session semantics.
+6. **Roaming Shield & Dynamic PAM Sudo Gates (`knot-guard`)**  
+   Continuously verifies router BSSIDs and default gateway MACs. On trusted home/office networks, passwordless `sudo` is gated by real-time CIDR validation; on untrusted Wi-Fi, KVM isolates cleanly into Standalone Mode.
 
-2. **🤖 Zero-Prompt Antigravity Multi-Agent Orchestration**  
-   Built-in Model Context Protocol (MCP) server (`core/mcp/gateway.py`) with 4 canonical tools, native Antigravity `/swarm` + `specialist-roles` delegation (Agyis Harness v2), and the consolidated single-source skill [`runtime/skills/knot-mesh/SKILL.md`](runtime/skills/knot-mesh/SKILL.md) grant agents headless mesh execution and coordinated task orchestration across nodes without human prompts.
-
-3. **💡 Ambient Spatial Awareness & Wayland LayerShell Strips**  
-   Subtle, low-opacity PyQt6 Wayland LayerShell edge indicators (`knot-stripd`) glow softly along physical display boundaries, flashing dynamic visual cues when the cursor traverses between machines.
-
-4. **🔐 Cryptographic Pairing & Declarative Swarms**  
-   Pair nodes in under 10 seconds via ephemeral 6-digit PIN tokens and pinned TLS certificate fingerprints. Swarms (`home`, `office`, `lab`) declare their topologies, members, and policies in human-readable JSON manifests.
-
-5. **⚡ Unified Power & Non-Destructive Advisory Autologin**  
-   One command unlocks, locks, or shuts down the fleet. Advisory, non-destructive autologin architecture wakes and unlocks Wayland sessions via DPMS autounlock and KDE Connect integration without terminating running applications or risking session state.
-
-6. **🛡️ NetworkManager Roaming Guard & PAM Sudo Gates**  
-   `knot-guard` continuously verifies router BSSIDs and Gateway MACs. On trusted home/office Wi-Fi, passwordless `sudo` is dynamically authorized; on public Wi-Fi (cafes, airports), KVM is instantly isolated and sudo demotes to password authentication.
+7. **Single-Source Agent Skill**  
+   [`runtime/skills/knot-mesh/SKILL.md`](runtime/skills/knot-mesh/SKILL.md) is symlinked globally to `~/.gemini/config/skills/knot-mesh` by `knot sync --dev` / `knot update --dev` so agents can operate the Layer 1/2 substrate with zero boilerplate.
 
 ---
 
-## 📚 Documentation Suite
+## Documentation Suite
 
-For complete configuration, operational manuals, and architecture deep dives:
-
-- 🚀 **[Getting Started Guide](docs/GETTING_STARTED.md)**: Zero-to-mesh walkthrough, Anchor setup, and token invite pairing.
-- 🏛️ **[System Architecture](ARCHITECTURE.md)**: Comprehensive reference for two-tier layering, C InputCapture shim, 3-tier resolver, autounlock flows, and tuplespaces.
-- 📖 **[CLI Reference Manual](docs/CLI_REFERENCE.md)**: Complete command reference for `knot` and `knot-installer`.
-- 🛡️ **[Firewall & Ports](docs/FIREWALL.md)**: Subnet-scoped port requirements (4242, 24800, 5353, 1714–1764) and UFW/firewalld rules.
+- **[Getting Started Guide](docs/GETTING_STARTED.md)**: Zero-to-mesh setup, Anchor bootstrap, Strand pairing, and `fleet.json` export.
+- **[System Architecture](ARCHITECTURE.md)**: Two-layer ecosystem split, pure-SSH trust & Deskflow PEM sync, InputCapture shim, 3-tier resolver, virtual monitors, and PSL Gold Standard.
+- **[CLI Reference Manual](docs/CLI_REFERENCE.md)**: Complete command reference for `knot` and `knot-installer`.
+- **[Firewall & Ports](docs/FIREWALL.md)**: Subnet-scoped port requirements (`22`, `24800`, `5353`, `1714–1764`, `5900–5950`) and UFW/firewalld/nftables rules.
+- **[Operational Skill](runtime/skills/knot-mesh/SKILL.md)**: Compact agent runbook for zero-token physical mesh commands and `agyis fleet` handoff.
 
 ---
 
-## 📜 License
+## License
 
 Released under the [MIT License](LICENSE). Copyright (c) 2026 kuasha420.

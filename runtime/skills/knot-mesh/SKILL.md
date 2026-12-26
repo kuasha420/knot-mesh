@@ -1,119 +1,87 @@
 ---
 name: knot-mesh
 description: >-
-  Coordinate and operate across a Knot hardware mesh: zero-token CLI commands,
-  3-tier dynamic resolution, the 4 canonical MCP tools, dynamic hardware role
-  routing, and frontier multi-agent execution via native /swarm, specialist-roles,
-  and Knot Hub tasks.
+  Operate a Knot Mesh Layer 1/2 physical substrate: zero-config LAN resolution,
+  SSH ControlMaster mesh, Wayland Deskflow KVM, virtual monitors, edge strips,
+  KDE Connect clipboard, advisory autologin/autounlock, roaming shield, fleet
+  power, and the ~/.config/agyis/fleet.json bridge into agyis-harness /fleet.
 ---
 <!-- SPDX-License-Identifier: MIT -->
 
-# Knot Mesh Skill
+# Knot Mesh Skill (Layer 1/2 Physical Substrate)
 
-High-signal runbook for zero-token remote execution, live topology inspection, fleet maintenance, and frontier multi-agent coordination across a Knot mesh.
-
----
-
-## 1. Execution Rule: Zero-Token CLI vs. Autonomous Delegation
-
-| Scenario | Mechanism | Target Token Cost | Latency |
-| :--- | :--- | :---: | :---: |
-| Deterministic command (inspect, build, test, sync, restart) | `knot_exec_command` or `knot exec -P` | **0 tokens** | < 150 ms |
-| Autonomous multi-file reasoning or parallel engineering | Native `/swarm` + `specialist-roles` or `knot task` | Active LLM turn | Minutes |
-
-Never spawn an autonomous LLM task merely to run a shell command, read a file, or check host health on another node.
+Compact runbook for operating physical machines, displays, KVM input, clipboard, and LAN connectivity. For **Layer 3/4 multi-host AI orchestration** (agents, Fleet Board, `fleet_*` MCP tools, quota gating, LAN worktrees, Gate 2 landing), use `agyis-harness` `/fleet` and `/fleet-ops`.
 
 ---
 
-## 2. Canonical MCP Tool Suite (4 Tools)
+## 1. Two-Layer Split
 
-The Knot MCP gateway exposes exactly four stateless tools over Hub (`:4242`):
-
-| Tool | Arguments | Purpose |
+| Layer | Surface | Use When |
 | :--- | :--- | :--- |
-| `knot_node_status` | *(none)* | Live health, reachability, role, IP, architecture, and capability tags for every registered node. |
-| `knot_quota_matrix` | `target` *(optional, default `"all"`)* | Remaining 5-hour and weekly Gemini 4 quota budgets and reset countdowns. |
-| `knot_swarm_topology` | *(none)* | Single-turn snapshot of online nodes, IPs, assigned models, GPU backends, active work, and quotas. |
-| `knot_exec_command` | `target` *(required: `<node_id>` or `"--all"`)*, `command` *(required)*, `timeout` *(optional, default `30`)* | Execute bash directly via SSH ControlMaster multiplexing with zero target LLM tokens; returns exit code, stdout, and stderr. |
+| **Layer 1/2 — Physical Mesh** | `knot` CLI (0 tokens) | LAN resolution, SSH exec, Deskflow KVM, virtual monitors, edge strips, KDE Connect clipboard, lockscreen/autologin, roaming guard, power |
+| **Layer 3/4 — Multi-Host AI** | `agyis fleet` / `/fleet` | Multi-host AI agents, Fleet Board, quota checks, `sync-git` / worktrees, Gate 2 landing |
 
-Call `knot_swarm_topology` once instead of polling manifests individually. Example:
+Bridge Knot node manifests into `agyis-harness` Ring 3 whenever topology or membership changes:
 
-```json
-{
-  "name": "knot_exec_command",
-  "arguments": {
-    "target": "<node_id>",
-    "command": "uname -a && free -h",
-    "timeout": 30
-  }
-}
+```bash
+knot sync --fleet          # Non-destructive merge -> ~/.config/agyis/fleet.json (0600)
+agyis fleet status         # Inspect nodes in agyis-harness /fleet
 ```
 
 ---
 
-## 3. Dynamic Hardware Role Routing
+## 2. Dynamic Node Identities
 
-Node identities, addresses, and capabilities load dynamically from `~/.config/knot/swarms/<swarm_id>/nodes/` — never hardcode hostnames, usernames, or IPs.
+Node names, IPs, and roles load dynamically from `~/.config/knot/swarms/<swarm_id>/nodes/` — never hardcode hostnames, usernames, or private IPs.
 
-| Role | Typical Capabilities | Routing Guidance |
-| :--- | :--- | :--- |
-| `anchor` | High RAM/storage, Hub TLS authority (`:4242`), GPG signer | Coordinator, synthesis, merge gates, durable storage |
-| `compute-node` | Multi-core CPU, optional discrete GPU (detected at runtime) | Parallel builds, automated test suites, GPU workloads |
-| `handheld-node` | Compact APU, touch/gamepad display, Wayland compositor | Compact UX checks, Wayland/input validation, monitoring |
+| Role | Responsibility |
+| :--- | :--- |
+| `anchor` | Primary desktop; hosts Deskflow KVM server (`:24800/tcp`), compiles `topology.json`, distributes SSH keys & Deskflow PEM |
+| `strand` | Secondary laptop or handheld; runs Deskflow client, `knot-guard`, and optional KRDC virtual monitor |
+| `headless` | Compute node without display outputs; included in SSH/LAN mesh and `fleet.json`, omitted from KVM graph |
 
 ---
 
-## 4. Zero-Token CLI Reference
+## 3. Zero-Token CLI Reference
 
-All probes enforce bounded timeouts (`ConnectTimeout=2`, explicit `set -euo pipefail`, zero error suppression).
+All shell workflows enforce `set -euo pipefail`, bounded timeouts (`ConnectTimeout=2`), and zero error swallowing (no `2>/dev/null`, `|| true`, or `|| :`).
 
 ### Discovery, Execution & SSH Multiplexing
 ```bash
-knot status                                          # Live reachability, IP, ping, KVM state
-knot resolve <node_id> [port] [--proxy]              # 3-tier resolution (cache -> mDNS -> ARP/hint)
-knot exec -P --timeout 30 --all "<command>"          # Parallel zero-token broadcast execution
-knot socket <status|cleanup>                         # Inspect or prune ~/.cache/knot/ssh/cm_%C sockets
+knot status                                          # Active swarm, IPs, latency, KVM state
+knot resolve <node_id> [port] [--proxy]              # 3-tier resolution (cache -> mDNS -> hint/ARP)
+knot exec -P --timeout 30 --all "<command>"          # Parallel zero-token SSH execution
+knot socket <status|cleanup>                         # Manage ~/.cache/knot/ssh/cm_%C sockets
 ```
 
-### Fleet Sync, Updates & Diagnostics
+### Sync, Fleet Bridge, Updates & Health
 ```bash
-knot sync --dev [--all|<node_id>]                    # Sync manifests, trust, and dev skill symlinks
-knot update --dev [--all|<node_id>]                  # Roll out dev updates without dropping active KVM
-knot doctor [local|<node_id>|--all] [--repair]       # Diagnose mesh, KVM, display, and portal health
-knot auth <status|list|switch|login|import|remove|sync>  # Manage shared authentication profiles
-knot quota [node|--all] [watch|live]                 # View live 5h/weekly Gemini 4 quota matrix
+knot sync [--all|<node_id>] [--dev] [--fleet]        # Sync manifests/PEM, dev skill symlink, or fleet.json
+knot fleet-sync                                      # Shorthand for `knot sync --fleet`
+knot update --dev [--all|<node_id>]                  # Fast-forward git pull without dropping KVM
+knot doctor [local|<node_id>|--all] [--repair]       # Diagnose mesh, SSH, KVM, display, guard & firewall
+knot swarm switch <swarm_id>                         # Switch active swarm profile & recompile KVM
 ```
 
-### Display, Topology, Nodes & Worktrees
+### KVM, Displays, Clipboard, Sessions & Power
 ```bash
-knot display <status|extend|stop|toggle-kvm|vmon>    # Manage virtual monitors and KVM display links
-knot topology <show|align-internal|link|unlink|remove|set-anchor>  # Inspect or mutate KVM layout
-knot node <list|rename|remove>                       # Inspect, rename, or remove swarm nodes
-knot offboard <node_id> [--purge-remote]             # Decommission a node cleanly from active swarm
-knot worktree <add|remove|list|normalize|provision|rebase-mesh>    # Coordinate git worktrees
-```
-
-### Asynchronous Hub Tasks
-```bash
-knot task post "<prompt>" [--plane <role>] [--title <title>]
-knot task list [status]
-knot task wait <task_id> [--timeout <secs>]
+knot kvm <status|restart|lock|unlock|lock-toggle>    # Control Wayland Deskflow KVM
+knot display <status|extend|stop|toggle-kvm|vmon>    # Manage krdpserver/KRDC virtual monitors & KVM mute
+knot topology <show|link|unlink|remove|set-anchor|align-internal>
+knot kdeconnect <status|sync|pair|reconcile|share|sync-clipboard|test-clipboard|prune-stale>
+knot clip <sync|test|get|set>                        # Unified Wayland/Klipper mesh clipboard
+knot screen <status|unlock|lock|login>               # Control session lock/wake (DPMS)
+knot autologin <status|check|doctor|reconcile|local> # Non-destructive advisory autologin
+knot node <list|rename|remove>                       # Node lifecycle (auto-updates fleet.json if present)
+knot offboard <node_id> [--purge-remote]             # Decommission node cleanly
+knot shutdown [--all|<node>] <poweroff|reboot>       # Coordinated fleet power control
+knot color [<node_id>] [--hex-only|--json]           # Per-node WCAG accent colors for knot-stripd
 ```
 
 ---
 
-## 5. Frontier Multi-Agent Execution
+## 4. Escalation Rule (PSL Rule 5)
 
-Use **Gemini 4** frontier models across coordinated roles (configured dynamically via Hub `/swarm/models`):
+If an SSH link, Deskflow TLS fingerprint, Wayland portal, or firewall rule fails, stop immediately and report the raw diagnostic from `knot doctor` or stderr instead of building silent workarounds.
 
-- **Primary / Coordinator**: `gemini-4-neon-high` (or `gemini-4-neon-xhigh` for hardest synthesis; `gemini-4-neon-medium` for routine steps)
-- **Deep Architecture**: `gemini-4-carbon-high`
-- **Fast / Parallel Throughput**: `gemini-helium-high`, `gemini-helium-medium`, `gemini-4-hydrogen-high`
-
-Coordination surfaces:
-
-1. **Interactive Campaigns (Antigravity Native)**: Delegate via `/swarm` with disjoint file ownership and built-in `specialist-roles` playbooks (`agyis agents prompt <role>`). Do not create custom `.agents/agents/*.md` files.
-2. **Headless Mesh Dispatch**: Post asynchronous work to Hub (`:4242`) via `knot task post --plane <role>`, then monitor with `knot task list` / `knot task wait`.
-3. **Rule 5 Escalation**: If a credential, hardware link, or upstream dependency fails, stop immediately and report raw diagnostics rather than building silent workarounds.
-
-> Install and refresh this skill globally (`~/.gemini/config/skills/knot-mesh`) via `knot sync --dev` or `knot update --dev`.
+> Install/refresh this skill globally (`~/.gemini/config/skills/knot-mesh`) via `knot sync --dev` or `knot update --dev`.

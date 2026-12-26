@@ -1,331 +1,240 @@
 # Knot Mesh — Architectural Specification & Design
 
-> **Production-grade distributed workspace mesh for Arch Linux / KDE Plasma 6 Wayland.**  
+> **Layer 1/2 Physical Desktop, Wayland KVM, Display & LAN Mesh for Arch Linux / KDE Plasma 6 Wayland.**  
 > Version: `v1.0.0-rc6`
 
 ---
 
 ## 1. Core Architectural Tenets
 
-1. **Hardware-Anchored Network Fencing**: Swarm association is determined strictly by physical layer network hardware identifiers (Default Gateway MAC and Wi-Fi BSSID), preventing spoofing via arbitrary IP reassignment or DHCP anomalies.
-2. **Mutually Exclusive Active Swarms**: A roaming node belongs to at most one active swarm at any moment (`home`, `office`, `campus`). On unrecognized or public networks, nodes seamlessly transition to **Graceful Standalone Mode**.
-3. **Defense-in-Depth Dynamic PAM Gating**: Sudo permissions and KVM cursor crossovers are dynamically verified in real time at execution time rather than permanently granted in `/etc/sudoers`.
-4. **Cryptographic Pinned Enrollment**: Node onboarding uses ephemeral cryptographic OTPs coupled with SHA-256 TLS certificate fingerprint pinning, completely eliminating MITM vulnerabilities without external CA infrastructure.
-5. **Zero Error Swallowing (PSL Gold Standard)**: In accordance with system reliability standards, all scripts strictly forbid `2>/dev/null`, `&>/dev/null`, `> /dev/null 2>&1`, `|| true`, and `|| :`. Every exit code is checked, errors are logged transparently to stderr, and fallbacks are explicit.
+1. **Single-Responsibility Layering**: Knot Mesh owns physical machines, displays, Wayland input routing, clipboard/session sync, power, and LAN connectivity. Multi-host AI agent orchestration belongs exclusively to `agyis-harness` (`/fleet`, `/fleet-ops`).
+2. **Hardware-Anchored Network Fencing**: Swarm membership is pinned strictly to physical network hardware identifiers (Default Gateway MAC and Wi-Fi BSSID), preventing spoofing via arbitrary IP reassignment or DHCP churn.
+3. **Mutually Exclusive Active Swarms**: A roaming node belongs to at most one active swarm at any moment (`home`, `office`, `campus`). On unrecognized or public networks, nodes transition immediately to **Graceful Standalone Mode**.
+4. **Defense-in-Depth Dynamic PAM Gating**: Passwordless `sudo` permissions and KVM cursor crossovers are verified dynamically at execution time against the active swarm CIDR rather than permanently opened in `/etc/sudoers`.
+5. **Pure-SSH Trust & Deskflow Fingerprint Verification**: Node administration, manifest sync, and Deskflow TLS certificate distribution run exclusively over key-authenticated OpenSSH (`ControlMaster`). Zero custom HTTP daemons or duplicated control planes are required.
+6. **Zero Error Swallowing (PSL Gold Standard)**: Scripts strictly forbid `2>/dev/null`, `&>/dev/null`, `> /dev/null 2>&1`, `|| true`, and `|| :`. Every exit code is checked, errors log transparently to `stderr`, and fallbacks are explicit.
 
 ---
 
-## 2. Two-Tier Mesh Hierarchy & Architecture
+## 2. Two-Layer Ecosystem Architecture
 
-Knot Mesh is partitioned into two cleanly decoupled architectural planes:
+The stack is cleanly partitioned into two independent layers linked only by `~/.config/agyis/fleet.json`:
 
-```
-                                  ┌─────────────────────────────────────────┐
-                                  │          Anchor Workstation             │
-                                  │  - Knot Hub (TLS / SSE API :4242)       │
-                                  │  - Persistent 10-Year CA                │
-                                  │    (~/.config/knot/tls)                 │
-                                  │  - Deskflow KVM Server (:24800)         │
-                                  │  - Dynamic Spatial Compiler             │
-                                  └───────────────────▲─────────────────────┘
-                                                      │
-                       Pinned TLS Handshake &         │  KWin Wayland InputCapture
-                       Rendezvous Pairing Token       │  + Fractional Bounds (0,100)
-                                                      │
-              ┌───────────────────────────────────────┴───────────────────────────────────────┐
-              │                                                                               │
-┌─────────────▼───────────────────────────┐                     ┌─────────────────────────────▼───────────┐
-│              Strand Node                │                     │            Headless Compute Node        │
-│  - Dynamic KVM Client Runner            │                     │  - Headless Worker Daemon               │
-│  - kscreen-doctor Auto-Discovery        │                     │  - Scoped SSH Routing Alias             │
-│  - NetworkManager Roaming Guard         │                     │  - Mathematical CIDR Sudo Gate          │
-│  - Graceful Standalone Lockdown         │                     │  - Omitted from KVM Screens             │
-└─────────────────────────────────────────┘                     └─────────────────────────────────────────┘
+```text
+┌──────────────────────────────────────────────────────────────────────────────┐
+│                 Layer 3/4: agyis-harness (/fleet, /fleet-ops)                │
+│  Multi-host AI agents  ·  Fleet Board  ·  fleet_* MCP tools  ·  Quota gates  │
+│  LAN worktrees & sync-git  ·  Gate 2 landing                                 │
+└───────────────────────────────────────▲──────────────────────────────────────┘
+                                        │  knot sync --fleet (atomic 0600)
+                                        │  ~/.config/agyis/fleet.json
+┌───────────────────────────────────────┴──────────────────────────────────────┐
+│                       Layer 1/2: Knot Mesh (this repo)                       │
+│  - 3-tier LAN resolver (core/resolver.sh)                                    │
+│  - OpenSSH ControlMaster mesh (~/.cache/knot/ssh/cm_%C)                      │
+│  - Wayland Deskflow KVM (:24800) + libinputcapture-persist.so + SSH PEM sync │
+│  - Virtual Monitor Fabric (krdpserver / KRDC :5900-5950)                     │
+│  - LayerShell edge strips (knot-stripd) & advisory autologin/autounlock      │
+│  - KDE Connect clipboard & continuous reconciliation (:1714-1764)            │
+│  - NetworkManager roaming shield (knot-guard) & PAM CIDR sudo gate           │
+│  - Coordinated fleet power (knot shutdown)                                   │
+└──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Tier 1: Device-to-Device (D2D) Physical Workspace Fabric
-The foundational infrastructure layer managing physical machines, hardware network boundaries, displays, and KVM virtualization:
-- **Hardware Network Fencing (`knot-guard`)**: Gateway MAC and BSSID discovery pinning active swarm profiles to physical locations.
-- **Wayland-Native Spatial KVM (`knot-deskflow`)**: Sub-pixel cursor crossovers, dynamic spatial topology compilation, and InputCapture persistence across Wayland compositors.
-- **C InputCapture Shim (`libinputcapture-persist.so`)**: Persistent portal session re-binding preventing barrier grab loss across DPMS cycles.
-- **Dynamic PAM Gating (`knot-auth-check`)**: Mathematical CIDR subnet validation for ephemeral passwordless sudo execution.
-- **Display Management & Auto-Unlock (`knot-autounlock`)**: Unlocking and waking Wayland/KDE display sessions on cursor entry.
-- **Dynamic Crossover Strip Daemon (`knot-stripd`)**: High-visibility border strips along active crossover boundaries with GPU-accelerated physics impulse flare animations.
-- **Full-Mesh Clipboard & Payload Transport (`knot clip`, `knot kdeconnect`)**: Asynchronous, zero-latency payload synchronization over KDE Connect, strictly decoupled from Tier 2 cognitive agents and supervised continuously by Tier 1 systemd user timers (`knot-kdeconnect-reconcile.timer`) and NetworkManager roaming guards (`knot-guard`).
-- **Wayland Virtual Monitor Fabric (`knot display extend`, `knot kdeconnect vmon`)**: Dynamic headless display creation via KWin Wayland + `krdpserver` (`krdp`) and hardware-accelerated RDP streaming to remote strands via KRDC (`krdc` + `freerdp`). Enables docked handhelds and secondary laptops to toggle instantly between independent KVM workstations and auxiliary high-density desktop displays.
-- **3-Tier Mesh Network Resolver (`core/resolver.sh`)**: Dynamic resolution hierarchy traversing Lease Cache $\to$ mDNS $\to$ Manifest IP Hint & MAC ARP Scan.
+### Physical Node Roles
 
-### Tier 2: Agent-to-Agent (A2A) Cognitive Swarm Layer
-The autonomous multi-agent intelligence layer orchestrating distributed AI agent instances across the mesh:
-- **Linda Tuplespace & Blackboard Hub (`knot-hub`, `knot-agent`)**: Distributed state synchronization, atomic task leasing, and coordination.
-- **Lean Stateless MCP Gateway (`core/mcp/gateway.py`)**: Zero-dependency stdio Model Context Protocol server exposing the 4 canonical mesh tools (`knot_node_status`, `knot_quota_matrix`, `knot_exec_command`, `knot_swarm_topology`).
-- **Antigravity CLI Orchestrator (`core/modules/antigravity.sh`)**: Headless `agy` CLI discovery, session execution slices, and Gemini 4 quota tracking.
+- **Anchor Workstation**: Primary stationary machine (e.g. multi-monitor desktop). Hosts the Deskflow KVM server (`:24800/tcp`), compiles `deskflow-server.conf`, pushes swarm manifests and Deskflow TLS certificates over SSH, and optionally hosts Wayland virtual monitors.
+- **Strand (Client)**: Portable or auxiliary interactive machine (laptop, handheld PC). Runs the Deskflow KVM client and `knot-guard.service`, receives keyboard/mouse/clipboard, and can serve as an auxiliary virtual display via KRDC.
+- **Headless Compute Node**: Server or compute box without physical monitors. Participates in 3-tier resolution, SSH `ControlMaster` routing, dynamic PAM gating, and `fleet.json` export while being excluded from KVM screen graphs.
 
-### 2.1 Strict Domain Separation Contract (Tier 1 vs Tier 2)
+### Strict Domain Separation Contract
 
-To maintain system stability, security, and predictability, Tier 1 and Tier 2 adhere to a strict architectural firewall:
-
-| Dimensional Aspect | Tier 1 (D2D Physical Workspace Fabric) | Tier 2 (A2A Cognitive Swarm Layer) |
+| Aspect | Layer 1/2: Knot Mesh | Layer 3/4: `agyis-harness` `/fleet` |
 | :--- | :--- | :--- |
-| **Primary Domain** | Display compositors, Wayland input, hardware networking, PAM sudo, system power. | Autonomous multi-agent coordination, memory recall, LLM task fanout. |
-| **Authority Level** | System root / user desktop session privileges (`systemd`, `loginctl`, `pam`). | Application-level non-root processes (`agy`, `python3`, `knot`). |
-| **State Persistence** | `/etc/knot/`, `/run/knot/` runtime locks, NetworkManager dispatchers. | Blackboard Hub state, native `/swarm` boards. |
-| **Failure Domain** | Physical network disruption, DPMS sleep, Wayland portal restarts. | LLM quota exhaustion, agent task crashes, reasoning loops. |
-| **Isolation Contract** | Completely oblivious to agent deliberation and cognitive states. | Accesses Tier 1 strictly via typed CLI commands (`bin/knot`) or TLS REST API (`:4242`). |
+| **Primary Domain** | Display compositors, Wayland input, LAN resolution, SSH transport, PAM sudo, clipboard, power. | Autonomous multi-agent execution, Fleet Board, MCP tools, quota gating, worktree landing. |
+| **Authority Level** | User desktop session & system privileges (`systemd`, `loginctl`, `pam`, NetworkManager). | Application-level agent processes (`agy`, `agyis`, `python3`). |
+| **State Storage** | `/etc/knot/swarms.d/`, `~/.config/knot/swarms/`, `/run/knot/`, `~/.cache/knot/`. | `~/.config/agyis/fleet.json`, Fleet Board WAL state. |
+| **Failure Domain** | Network disruption, DPMS sleep, Wayland portal restarts. | LLM rate limits, agent crashes, reasoning loops. |
+| **Bridge Contract** | Exports node topology via `knot sync --fleet` (`0600`). | Reads `~/.config/agyis/fleet.json`; invokes zero-token SSH directly. |
 
 **Failure Containment Guarantees**:
-1. **Cognitive Fault Isolation**: An A2A failure (e.g. LLM rate limiting, agent crash, out-of-quota exception) **never** degrades physical workspace functions (cursor routing, display auto-unlock, or network fencing continue uninterrupted).
-2. **Physical Lockdown Isolation**: When Tier 1 transitions to Standalone Lockdown on public Wi-Fi, Tier 2 agents are immediately constrained to local memory pools and prevented from making unauthorized cross-node RPC calls without corrupting tuplespace state.
-3. **Zero Privilege Escalation**: Tier 2 agents cannot directly mutate PAM configurations, bypass CIDR gates, or disable network guards.
-
-### Node Roles
-- **Anchor Workstation**: High-performance primary system (e.g. multi-monitor desktop). Runs `knot-hub.service`, manages swarm state, coordinates pairing rendezvous, and runs the Deskflow KVM server.
-- **Strand (Client)**: Portable or auxiliary interactive machine (laptop, Steam Deck / handheld PC). Runs dynamic client runner `knot-deskflow-client` and `knot-guard.service`.
-- **Headless Compute Node**: Server or headless workstation without physical monitors. Participates in SSH routing, task distribution, and sudo access without being included in the KVM screen layout.
+1. **AI Fault Isolation**: An LLM quota exhaustion or agent crash never disrupts cursor routing, virtual displays, clipboard sync, or network fencing.
+2. **Physical Lockdown Isolation**: When `knot-guard` drops a roaming node into Standalone Mode on untrusted Wi-Fi, KVM stops and passwordless `sudo` revokes immediately without corrupting `agyis-harness` state.
+3. **Zero Privilege Escalation**: Layer 3/4 orchestration never mutates PAM configurations, disables `knot-guard`, or bypasses CIDR gates.
 
 ---
 
-## 3. Cryptographic TLS CA & Pinned Enrollment Protocol
+## 3. Pure-SSH Mesh Trust & Deskflow TLS Fingerprint Sync
 
-### Persistent Anchor TLS CA
-The Anchor generates a 10-year persistent self-signed X.509 certificate (`~/.config/knot/tls/hub.crt`) and 2048-bit RSA private key (`~/.config/knot/tls/hub.key`) with Subject Alternative Names (SAN) for:
-- All non-loopback IPv4 addresses detected on active interfaces
-- Local DNS hostnames (`localhost`, `hostname`, `hostname.local`)
+Knot Mesh eliminates persistent HTTP control servers in favor of standard OpenSSH trust:
 
-### Pinned Composite Pairing Token
-When the Anchor issues an invitation (`knot-installer invite`):
-1. Knot Hub generates a cryptographically secure 6-digit numeric OTP (e.g. `749201`).
-2. Computes the SHA-256 digest of `hub.crt` (64 hex characters) and extracts the 16-character prefix (`fp_short`).
-3. Forms the composite token:
-   $$\text{Token} = \langle\text{PIN}\rangle.\langle\text{fp\_short}\rangle \quad \text{e.g.}\quad \texttt{749201.352d971d8d92a398}$$
-
-### Handshake & Rendezvous Phase
-1. **Initial TLS Preflight**: The Strand fetches the Anchor's DER certificate over raw TLS. It independently computes the SHA-256 digest and verifies that the first 16 characters match `fp_short`. Any MITM proxy or spoofed certificate causes an immediate connection abort.
-2. **Rendezvous Wait**: Strand submits its hardware manifest (hostname, SSH public key, and display geometry extracted via `kscreen-doctor -o`) to `/swarm/enroll/join`.
-3. **Interactive Anchor Placement**: The Anchor CLI terminal prompts the operator for physical placement (`Left`, `Right`, `Above`, `Below`, `Headless`).
-4. **Approval & Swarm Activation**: Anchor issues `/swarm/enroll/approve`. The Strand receives swarm configuration and Anchor public keys, writes `/etc/knot/swarms.d/<swarm>.conf`, and restarts client daemons.
+1. **Key-Authenticated SSH Mesh**: Nodes exchange Ed25519 public keys during onboarding/sync and reuse persistent OpenSSH `ControlMaster` sockets stored at `~/.cache/knot/ssh/cm_%C` (respecting the 108-byte `sockaddr_un` path limit).
+2. **Authoritative Deskflow TLS Certificate**: The Anchor maintains its Deskflow TLS certificate at `~/.config/Deskflow/tls/deskflow.pem` (`chmod 0600`).
+3. **Direct SSH Distribution & Fingerprint Verification (`core/modules/deskflow.sh`, `core/modules/swarm_sync.sh`)**:
+   - Strands fetch or receive `~/.config/Deskflow/tls/deskflow.pem` directly over mesh SSH.
+   - Both sides compute and verify the X.509 SHA-256 fingerprint via `openssl x509 -noout -fingerprint -sha256`.
+   - If a Strand's cached certificate has drifted, the old certificate is backed up (`deskflow.pem.drifted-<ts>.bak`), atomically replaced via `mktemp` + `mv`, and permissions are locked to `0600`.
+4. **Zero Extra Ports**: Because certificate distribution rides on existing SSH, no separate TLS distribution daemon or CA port is exposed on the LAN.
 
 ---
 
 ## 4. Multi-Swarm Roaming Network Guard (`knot-guard`)
 
 ### Hardware Network Fencing
-Roaming devices dynamically identify networks using the MAC address of the default gateway and Wi-Fi BSSID:
-- Default gateway MAC is verified through the Linux kernel neighbor table (`ip neigh show`).
-- If an ARP entry is not yet populated, a single non-blocking ping probe is dispatched to prompt resolution.
+Roaming devices identify networks strictly using the default gateway MAC address and Wi-Fi BSSID:
+- Default gateway MAC is read from the kernel neighbor table (`ip neigh show`).
+- If the ARP entry is absent, a single bounded ping probe triggers resolution.
 
 ### Ethernet-over-Wi-Fi Priority Arbitration
-When both wired Ethernet and Wi-Fi interfaces are active simultaneously, Ethernet is prioritized over Wi-Fi default routes to prevent split-brain routing.
+When both wired Ethernet and Wi-Fi are connected simultaneously, Ethernet takes priority over Wi-Fi default routes to prevent split-brain swarm switching.
 
 ### 4-Second Debounce Protection
-Roaming triggers on NetworkManager dispatcher events (`up`, `down`, `dhcp4-change`). A persistent debounce daemon (`/run/knot/guard_debounce.pid`) enforces a 4-second stabilization window, absorbing rapid DHCP oscillations before profile switching.
+NetworkManager dispatcher events (`up`, `down`, `dhcp4-change`) pass through a persistent debounce guard (`/run/knot/guard_debounce.pid`) enforcing a 4-second stabilization window before switching active swarm profiles.
 
 ### Graceful Standalone Mode
-When connected to untrusted networks (public Wi-Fi, coffee shops, airports):
-- `ACTIVE_SWARM` is set to `none`.
-- `knot-deskflow-client` shuts down cleanly.
-- Dynamic PAM sudo gate strictly refuses passwordless authentication.
-- OpenSSH daemon remains active with strict public-key-only authentication, preserving remote management access.
+When connected to untrusted networks (public Wi-Fi, hotels, airports):
+- Active swarm is set to `none`.
+- `knot-deskflow` client stops cleanly.
+- Dynamic PAM `sudo` refuses passwordless authentication.
+- OpenSSH remains active with strict key-only authentication.
 
 ---
 
-## 5. Wayland-Native Spatial KVM & Dynamic Compiler
+## 5. Wayland-Native Spatial KVM, Shim & Edge Strips
 
-### Compiler Architecture (`core/modules/compile_deskflow.py`)
-Deskflow server configuration (`deskflow-server.conf`) is compiled dynamically from `topology.json` and node manifests:
-- **Direction Normalization**: Translates directional representations (`above` $\to$ `up`, `below` $\to$ `down`).
-- **Fractional Boundary Mapping**: Supports precise cursor crossover windows (e.g. `(65,100)` or `(45,85)`), allowing cursor transit between displays of different physical dimensions or DPI scalings.
-- **Reciprocal Link Generation**: Automatically generates reciprocal return links for counterpart screens when only unidirectionally specified in topology.
-- **Headless Node Isolation**: Nodes with `role == "headless"` or missing display outputs are automatically excluded from the screen graph.
-- **Host Cursor Confinement (Locked Mode)**: When KVM lock is engaged (`ScrollLock` or Global Shortcut), outbound links from the Anchor are omitted, strictly locking mouse cursor to the physical workstation.
+### Dynamic Topology Compiler (`core/modules/compile_deskflow.py`)
+Deskflow server configuration (`deskflow-server.conf`) is compiled declaratively from `topology.json` and node manifests:
+- **Direction Normalization**: Translates `above` -> `up`, `below` -> `down`.
+- **Fractional Boundary Mapping**: Supports sub-edge crossover windows (e.g. `0..25%`, `25..75%`, `75..100%`) across mismatched resolutions and DPI scales.
+- **Reciprocal Link Generation**: Automatically emits return links when only one direction is specified.
+- **Headless Isolation**: Nodes with `role == "headless"` or missing display outputs are excluded from the screen graph.
+- **Cursor Confinement (Locked Mode)**: When KVM lock is engaged (`knot kvm lock`), outbound links from the Anchor are omitted so the cursor stays locked locally.
 
 ### C InputCapture Persistence Shim (`core/shim/input_capture_shim.c`)
-KDE Plasma 6 Wayland enforces strict security around cursor capture using `org.freedesktop.portal.RemoteDesktop` and `org.freedesktop.portal.InputCapture`. In stock implementations, Wayland pointer barriers are dropped when monitors enter DPMS standby or when portal interfaces cycle.
+Stock KDE Plasma 6 Wayland drops pointer barriers when displays enter DPMS sleep or portal sessions cycle. The preload shim (`libinputcapture-persist.so`) fixes this at the library boundary:
+1. Intercepts `xdp_portal_create_input_capture_session` and `xdp_portal_create_input_capture_session_finish` via `dlopen`/`dlsym`.
+2. Persists the portal restore token to `~/.local/share/Deskflow/input_capture_restore_token`.
+3. Records active barrier definitions from `xdp_input_capture_session_set_pointer_barriers`.
+4. Re-supplies the restore token across DPMS wake and portal restarts so barriers re-arm without interactive prompts.
 
-The Knot C preload shim (`libinputcapture-persist.so`) solves this at the library level:
-1. **Dynamic Interception**: Intercepts `xdp_portal_create_input_capture_session` and `xdp_portal_create_input_capture_session_finish` via `dlopen`/`dlsym`.
-2. **Persistent Session Restore Token**: Automatically extracts the session restore token and persists it to `~/.local/share/Deskflow/input_capture_restore_token`.
-3. **Barrier Persistence**: Intercepts barrier registration calls (`xdp_input_capture_session_set_pointer_barriers`), recording active screen geometry and edge bounds.
-4. **Transparent Reconnection**: On DPMS wake or portal reinitialization, the shim passes the saved restore token, immediately re-arming input capture barriers without user interaction or dialog prompts.
+### Wayland LayerShell Edge Strips (`bin/knot-stripd`)
+PyQt6 Wayland LayerShell strips sit along active crossover monitor edges with WCAG-compliant per-node accent colors (`core/palette.py` / `knot color`), giving instant visual feedback during cursor transitions.
 
 ---
 
-## 6. Wayland Virtual Monitor Fabric & Zero-Touch Trust Protocol (`knot display`, `knot kdeconnect vmon`)
+## 6. Wayland Virtual Monitor Fabric & Zero-Touch Trust (`knot display`)
 
-The Wayland Virtual Monitor Fabric expands an Anchor workstation's physical workspace onto docked handhelds or secondary laptops without physical video cables or hardware capture dongles. It pairs KDE Plasma 6 KWin headless display virtualization with RDP hardware streaming and zero-touch cryptographic trust bootstrapping.
+The Virtual Monitor Fabric expands an Anchor's desktop onto docked handhelds or secondary laptops using KWin Wayland headless outputs, `krdpserver`, and KRDC (`core/modules/vmon.sh`):
 
-```
+```text
 ┌────────────────────────────────────────────────────────┐
 │                   Anchor Workstation                   │
-│                                                        │
-│  1. kdeconnect_vmon_ensure_host_certs                  │
-│     - Generate 10-year RSA 2048 cert (krdp.crt)        │
-│     - Configure krdpserverrc (ListeningPort=5900)      │
-│                                                        │
-│  2. kdeconnect_vmon_seed_client_trust (over SSH)       │
-│     - Push krdp.crt to client ~/.config/freerdp/server │
-│     - Symlink ports 5900..5920 to eliminate prompt     │
-│     - Set krdcrc ShowPreferences=false, Fullscreen=true│
-│                                                        │
-│  3. DBus requestVirtualMonitor                         │
-│     - KWin spawns headless virtual output              │
-│     - krdpserver streams display over RDP (5900/tcp)   │
+│  1. Ensure host TLS cert (~/.local/share/krdpserver/)  │
+│     & krdpserverrc (ListeningPort=5900)                │
+│  2. Push krdp.crt over SSH to client FreeRDP store     │
+│     & symlink ports 5900..5950 (<host>_<port>.pem)     │
+│  3. DBus requestVirtualMonitor -> KWin headless output │
+│     + krdpserver hardware-accelerated RDP stream       │
 └──────────────────────────┬─────────────────────────────┘
-                           │ Authenticated TLS Stream
-                           │ (ports 5900-5910/tcp)
+                           │ Authenticated TLS RDP
+                           │ (5900-5910/tcp; headroom 5900-5950/tcp)
                            ▼
 ┌────────────────────────────────────────────────────────┐
 │                      Client Strand                     │
-│                                                        │
-│  - Receives rdp:// URI via KDE Connect DBus packet     │
-│  - Launches KRDC fullscreen without security warnings  │
-│  - Renders low-latency Wayland virtual desktop         │
-│  - On stop: Host terminates DBus & issues pkill over   │
-│    SSH to cleanly close remote KRDC viewer window      │
+│  - Receives rdp:// URI over encrypted KDE Connect DBus │
+│  - Launches KRDC fullscreen (no preference/trust modal)│
+│  - On stop: DBus stop + SSH cleanup of remote krdc     │
 └────────────────────────────────────────────────────────┘
 ```
 
-### Headless Display Virtualization (`krdp` / `krdpserver`)
-Under KDE Plasma 6 Wayland, virtual monitors cannot be created via X11 dummy drivers or virtual monitor packages. Instead, Knot orchestrates KWin's native virtual monitor portal and `krdpserver`:
-- **Dynamic Virtual Output**: Spawns a headless virtual screen in KWin dynamically sized and scaled to the remote strand's physical panel (e.g. 1920x1080@100% or 1280x800@100%).
-- **Hardware-Accelerated Frame Capture**: KWin pipes rendered frames directly into `krdpserver` via Wayland DMA-BUF / PipeWire buffers.
-- **Automatic Output Destruction**: When the `krdpserver` process terminates, KWin automatically destroys the virtual output and cleanly refits the Anchor's multi-head layout without leaving ghost screens.
-
-### Zero-Touch Cryptographic Trust Protocol
-Stock implementations of KDE Connect Virtual Monitor require tedious manual interaction: certificate acceptance dialogs, connection preference popups, and recurring trust warnings. Knot resolves this through an out-of-band automated trust pipeline:
-1. **Host TLS Certificate Generation**: `krdpserver` requires an explicit TLS certificate to start. `kdeconnect_vmon_ensure_host_certs` checks `~/.local/share/krdpserver/krdp.crt`. If missing, it generates a 10-year self-signed RSA 2048 certificate and writes `ListeningPort=5900`, `Certificate`, and `CertificateKey` into `~/.config/krdpserverrc` via `kwriteconfig6`.
-2. **FreeRDP Dynamic Port Range Pre-Trusting**: KDE Connect's `virtualmonitorplugin.cpp` increments its listening port on every session (`static uint s_port = DEFAULT_PORT; s_port++`). Because FreeRDP 3 indexes trusted server certificates strictly by `<host>_<port>.pem` in `~/.config/freerdp/server/`, standard "Remember this certificate" prompts fail as soon as the port increments on subsequent connections. Knot's `kdeconnect_vmon_seed_client_trust` pushes the host certificate to the client and automatically creates symlinks across the entire dynamic port range `5900..5920` (`<host>_<port>.pem -> <host>.pem`).
-3. **Zero-Prompt Fullscreen KRDC Preferences**: Client configuration `~/.config/krdcrc` is pre-configured with `ShowPreferencesForNewConnections=false` and `FullscreenOnConnect=true`, suppressing modal dialogs and presenting the virtual desktop full-screen instantly.
-4. **Ephemeral Credential Exchange**: Single-use UUID passwords and dynamic connection endpoints are negotiated privately over KDE Connect's TLS encrypted DBus channel. Zero shared secrets or persistent passwords are ever stored on disk.
-
-### Viewer Lifecycle & Remote Process Cleanup
-When stopping a virtual monitor (`knot display stop <node_id>` or `knot kdeconnect vmon stop <node_id>`):
-1. Knot dispatches `org.kde.kdeconnect.device.virtualmonitor.stop` via DBus on the host, signaling KWin and `krdpserver` to terminate the stream and tear down the virtual display output.
-2. Knot simultaneously resolves the remote strand over authenticated SSH and issues a targeted process termination (`pkill -f 'krdc.*rdp://.*<my_ip>'`), instantly closing the KRDC viewer window on the remote screen without leaving orphaned windows or dangling sessions.
-
-### Dual-Mode Coexistence
-The Virtual Monitor Fabric seamlessly coexists with Deskflow KVM:
-- **Mode A (Independent KVM Strand)**: The strand runs its own local desktop session and apps; mouse and keyboard traverse physical screen boundaries via Deskflow KVM.
-- **Mode B (Auxiliary Desktop HUD)**: The strand renders the Anchor's virtual display output full-screen via KRDC. The user moves windows and mouse fluidly into the handheld or laptop as an extra monitor of the primary desktop workstation.
+### Zero-Touch Trust Pipeline
+1. **Host TLS Certificate**: Ensures `~/.local/share/krdpserver/krdp.crt` exists (10-year self-signed RSA 2048) and writes `krdpserverrc` via `kwriteconfig6`.
+2. **Embedded Cursor Patch**: Checks/applies `bin/knot-vmon-patch-krdp` for crisp Wayland virtual display cursor rendering.
+3. **FreeRDP Dynamic Port Pre-Trust**: Because KDE Connect increments the RDP listening port per session and FreeRDP 3 keys trust by `<host>_<port>.pem`, Knot pushes the host cert over SSH and symlinks ports `5900..5950` in `~/.config/freerdp/server/`.
+4. **Silent Fullscreen KRDC**: Sets `ShowPreferencesForNewConnections=false` and `FullscreenOnConnect=true` in `~/.config/krdcrc`.
+5. **Clean Teardown**: `knot display stop` sends `org.kde.kdeconnect.device.virtualmonitor.stop` over DBus and closes the remote viewer window over authenticated SSH.
 
 ---
 
 ## 7. 3-Tier Dynamic Network Resolution Hierarchy (`core/resolver.sh`)
 
-Mesh nodes must communicate reliably despite DHCP lease shifts, roaming between Wi-Fi and Ethernet, and mixed subnet topologies. `core/resolver.sh` implements an algorithmic 3-tier resolution sequence:
-
-```
-[Target: node_id] ──► [Tier 0: Lease Cache & Localhost] ──(Valid & Alive?)──► RESOLVED
-                                  │ No
-                                  ▼
-                      [Tier 1: mDNS / Zeroconf] ───────(Valid & Alive?)──► RESOLVED
-                                  │ No
-                                  ▼
-                      [Tier 2: Declarative IP Hint] ───(Valid & Alive?)──► RESOLVED
-                                  │ No
-                                  ▼
-                      [Tier 3: Hardware MAC ARP Scan] ─(Valid & Alive?)──► RESOLVED
-                                  │ No
-                                  ▼
-                             FAILED (Exit 1)
+```text
+[node_id] -> [Tier 0: Lease Cache / Localhost] --(Alive?)--> RESOLVED
+                        | No
+                        v
+             [Tier 1: mDNS (.local)]           --(Alive?)--> RESOLVED
+                        | No
+                        v
+             [Tier 2: Manifest IP Hint]        --(Alive?)--> RESOLVED
+                        | No
+                        v
+             [Tier 3: Hardware MAC ARP Scan]   --(Alive?)--> RESOLVED
+                        | No
+                        v
+                  FAILED (Exit 1)
 ```
 
-### Resolution Tiers
-1. **Tier 0: Lease Cache & Loopback**: Checks `~/.cache/knot/leases/${SWARM}_${NODE}`. If the cached IP responds to health checks, it returns instantly (< 5ms). If resolving the local node identity, returns `127.0.0.1`.
-2. **Tier 1: mDNS / Zeroconf**: Probes `<hostname>.local` via `getent ahostsv4` or `avahi-resolve -n`. Ideal for zero-configuration L2 local networks.
-3. **Tier 2: Declarative IP Hint**: Inspects the node manifest (`~/.config/knot/swarms/<swarm>/nodes/<node>.json`) for statically declared `ip_hint`.
-4. **Tier 3: Hardware MAC ARP Scan**: Extracts hardware MAC addresses from the node manifest, scans the kernel ARP neighbor table (`ip neigh`), and falls back to a parallel non-blocking subnet ICMP ping sweep (`nmap -sn` or parallel background ping probes).
+1. **Tier 0 (Lease Cache & Loopback)**: Reads `~/.cache/knot/leases/${SWARM}_${NODE}`; returns `127.0.0.1` for the local node.
+2. **Tier 1 (mDNS / Zeroconf)**: Resolves `<hostname>.local` via `getent ahostsv4` or `avahi-resolve -n`.
+3. **Tier 2 (Declarative IP Hint)**: Reads `ip_hint` from `~/.config/knot/swarms/<swarm>/nodes/<node>.json`.
+4. **Tier 3 (MAC ARP Scan)**: Extracts MAC addresses from the manifest, inspects `ip neigh`, and falls back to a bounded parallel subnet ping sweep.
 
-### Health and Port Probing
-Before returning an IP address, `resolver.sh` validates that the host is alive using `is_host_alive`:
-- Target port probe (`nc -z`, `socat`, or `/dev/tcp` socket probe).
-- Mesh service probes (Deskflow port `24800`, Knot Hub port `4242`).
-- ICMP echo fallback.
-- In `--proxy` mode (used by `knot exec` and SSH ProxyCommand), the target SSH port (`22`) is strictly enforced.
+`is_host_alive` probes the requested target port (strictly SSH port `22` or custom configured SSH port in `--proxy` mode), Deskflow (`24800`), or ICMP echo.
 
 ---
 
-## 8. Ephemeral Advisory Autologin & DPMS Autounlock Flows
+## 8. Ephemeral Advisory Autologin, DPMS Autounlock & KDE Connect
 
-Knot Mesh eliminates physical workstation friction through coordinated display power and session management while maintaining non-destructive safety guarantees:
+### Non-Destructive Advisory Autologin (`core/modules/autologin.sh`)
+- Active graphical sessions are **never killed or restarted**.
+- Display manager migration (`knot autologin migrate-dm`) is strictly opt-in with automatic `.bak` backups.
+- On boot, autologin triggers only if the Anchor is online and `UNLOCKED`; `knot-autologin-reconcile.timer` keeps strands reconciled.
 
-### Advisory vs Destructive Philosophy
-Legacy autologin approaches forcefully terminate display managers or kill active sessions, causing lost work and broken applications. Knot Mesh employs an **advisory, non-destructive architecture**:
-- Active graphical sessions are **never killed or forcefully restarted**.
-- Autologin applies strictly when a machine has booted to a login manager greeter with zero active user sessions.
-- Authentication state is verified against Anchor lock status and KDE Connect pairing before advisory login triggers.
+### DPMS Auto-Unlock (`core/modules/autounlock.sh`, `bin/knot-autounlock`)
+- Locates active `seat0` sessions via `loginctl list-sessions`.
+- Calls `loginctl unlock-session <id>` and wakes displays via `org.freedesktop.ScreenSaver.SimulateUserActivity`.
 
-### DPMS Auto-Unlock Flow (`core/modules/autounlock.sh`)
-When cursor movement crosses into a Strand monitor or when `knot screen unlock` is executed:
-1. **Session Identification**: Queries `loginctl list-sessions` to locate the active `seat0` Wayland/X11 session.
-2. **Unlock Signal**: Issues `loginctl unlock-session <session_id>` to dismiss the KDE screenlocker.
-3. **Display Wake (DPMS)**: Dispatches `org.freedesktop.ScreenSaver.SimulateUserActivity` via DBus (`qdbus6` or `qdbus`), waking displays from DPMS power-saving standby and resetting desktop idle timers.
-
-### Ephemeral Strand Autologin Flow (`core/modules/autologin.sh`)
-When a docked Strand boots up:
-1. **Anchor Lock Probe**: Strand queries the Anchor workstation over authenticated SSH (`knot screen status-raw`).
-2. **Precondition Validation**: Autologin activates **only** if the Anchor is online and its desktop session is currently `UNLOCKED`.
-3. **Session Resumption**: Initiates user session startup via `plasma-login-manager` or configured display manager.
-4. **Keyring & Wallet Integration**: Guides PAM unlock for KWallet without hardcoding plaintext passwords into scripts.
+### Continuous KDE Connect Reconciliation (`core/modules/kdeconnect.sh`)
+- Supervised by `knot-kdeconnect-reconcile.timer` and `knot-guard` roaming triggers.
+- Uses existing Ed25519 SSH credentials as out-of-band trust to prune stale device IDs, auto-accept verified pairings, and keep cross-node Wayland/Klipper clipboard sharing (`knot clip`) online.
 
 ---
 
 ## 9. Dynamic PAM Sudo Gate (`knot-auth-check`)
 
-Passwordless sudo execution is guarded dynamically via PAM execution check:
-1. Verifies that the host is operating within an authorized active swarm profile (`ALLOW_NOPASSWD_SUDO="true"`).
-2. For remote SSH sessions, extracts the client IP address from both `SSH_CLIENT` and `SSH_CONNECTION`.
-3. Verifies that the client IP mathematically belongs to the authorized swarm CIDR subnet using Python's `ipaddress.ip_network` engine:
-   $$\text{IP} \in \text{Subnet}_{\text{CIDR}}$$
-4. Rejects all out-of-subnet requests or unrecognized networks, requiring standard user password prompt.
+1. Confirms the host belongs to an authorized active swarm with `ALLOW_NOPASSWD_SUDO="true"`.
+2. For SSH sessions, reads client IP from `SSH_CLIENT` / `SSH_CONNECTION`.
+3. Validates membership inside the swarm CIDR using Python's `ipaddress.ip_network`.
+4. Denies passwordless `sudo` for out-of-subnet or unrecognized networks.
 
 ---
 
-## 10. Linda Tuplespace Blackboard Lifecycle
+## 10. `agyis-harness` `/fleet` Manifest Bridge (`knot sync --fleet`)
 
-### Linda Tuplespace Blackboard Hub (`core/hub/hub.py`, `core/hub/agent.py`)
-Coordination across headless nodes is mediated by an in-memory Linda tuplespace blackboard hosted by Knot Hub:
-- **Tuple Primitives**:
-  - `out(tuple)`: Posts a task, state fact, or metadata tuple to the space.
-  - `in(pattern, lease_timeout)`: Atomically claims a task matching pattern, locking it with a heartbeated lease.
-  - `rd(pattern)`: Non-destructive pattern matching inspection of active tuples.
-  - `eval(task)`: Asynchronously schedules background execution on a selected worker node.
-- **Lease Heartbeats & Orphan Recovery**: When an agent claims a task, it acquires a renewable lease (default: 60s). The agent emits periodic heartbeats via `knot-agent`. If a node crashes, loses power, or disconnects, the lease expires and Knot Hub automatically transitions the task back to `PENDING`, allowing another peer to resume work without deadlocks.
+`swarm_sync_export_agyis_fleet()` in `core/modules/swarm_sync.sh` maintains a one-way, non-destructive bridge from Knot Mesh into `agyis-harness` Ring 3:
 
-*(Durable mesh coordination is canonically unified under the Linda Tuplespace Blackboard Hub and Git-tracked project documentation.)*
+- **Inputs**: Active Knot node manifests in `~/.config/knot/swarms/<active>/nodes/*.json`.
+- **Output**: `${AGYIS_FLEET_MANIFEST:-$HOME/.config/agyis/fleet.json}` written atomically via temp file and locked to `0600`.
+- **Mapped Fields**: `alias`, `ssh_host`, `role` (`anchor`, `compute`, `handheld`, `worker`), `hardware_tags`, `is_local`, `enabled`, `repo_roots`.
+- **Preservation Invariant**: Existing `virtual_targets`, custom `hardware_tags`, `repo_roots`, and `enabled` flags in `fleet.json` are strictly preserved across merges.
+- **Trigger Behavior**: Runs explicitly on `knot sync --fleet` / `knot fleet-sync`, and refreshes automatically at the end of `knot sync`, `knot node rename`, and `knot offboard` whenever `fleet.json` already exists.
 
 ---
 
 ## 11. Runtime Skills Architecture (`runtime/skills/`)
 
-Autonomous agent capabilities are decoupled from core bash orchestrators and consolidated into a single open Agent Skills entrypoint under `runtime/skills/`:
+The single-source operational skill [`runtime/skills/knot-mesh/SKILL.md`](runtime/skills/knot-mesh/SKILL.md) is symlinked globally to `~/.gemini/config/skills/knot-mesh` by `knot sync --dev` / `knot update --dev`:
 
-- **Single-Source Skill** ([`runtime/skills/knot-mesh/SKILL.md`](runtime/skills/knot-mesh/SKILL.md), symlinked globally to `~/.gemini/config/skills/knot-mesh` by `knot sync --dev` / `knot update --dev`):
-  - Zero-token CLI operations (`status`, `resolve`, `exec -P`, `socket`, `sync`, `update --dev`, `doctor`, `sleep`, `auth`, `quota`, `display`).
-  - The 4 canonical MCP tools (`knot_node_status`, `knot_quota_matrix`, `knot_exec_command`, `knot_swarm_topology`).
-  - Dynamic hardware role routing (`anchor`, `compute-node`, `handheld-node`) and native `/swarm` + `specialist-roles` + `knot task` delegation.
-- **Skill Hygiene**:
-  - Do not duplicate `runtime/skills/*` into workspace `.agents/skills/*`; global symlinks are managed canonically by `knot sync --dev` / `knot update --dev` (which also prunes dangling symlinks).
-  - Skills interact with the underlying mesh strictly via clean CLI entrypoints (`knot`) or REST APIs, preserving strict tier decoupling between A2A cognitive processes and D2D system plumbing.
+- Documents zero-token Layer 1/2 physical mesh operations (`status`, `resolve`, `exec -P`, `socket`, `sync --fleet`, `display`, `topology`, `kdeconnect`, `clip`, `doctor`, `shutdown`).
+- Routes multi-host AI reasoning, Fleet Board coordination, quota gating, and Gate 2 landing cleanly to `agyis-harness` `/fleet` (`agyis fleet`).
+- Do not duplicate `runtime/skills/*` into workspace `.agents/skills/*`; `knot sync --dev` prunes dangling symlinks automatically.
 
 ---
 
-## 12. PSL Gold Standard Error Transparency Contracts & CI Verification
+## 12. PSL Gold Standard Error Transparency & CI Verification
 
-System reliability and observability across Knot Mesh are governed by the Product Systems Language (PSL) Gold Standard:
-
-### Zero Error Swallowing Mandate
-- **Strict Ban on Error Suppression**: The patterns `2>/dev/null`, `&>/dev/null`, `> /dev/null 2>&1`, `|| true`, and `|| :` are permanently banned across all production scripts (`bin/*`), runtime modules (`core/modules/*.sh`), libraries (`core/lib.sh`), and test suites (`tests/*.sh`).
-- **Python Exception Hygiene**: Bare `except:` and swallowed `except ...: pass` blocks are strictly forbidden. All exceptions must be explicitly captured and logged or re-raised.
-- **Shell Hygiene Contract**: Every bash script strictly executes under `set -euo pipefail`.
-- **POSIX-Standard Command Probing**: Command and utility detection uses standard `command -v <cmd> >/dev/null` without stderr redirection.
-- **Systemd Service Inspection**: Service states are probed using native systemd quiet flags (`systemctl --user is-active --quiet <unit>`, `systemctl is-enabled --quiet <unit>`).
-- **DBus & Subprocess Diagnostics**: Status codes and stderr outputs from DBus calls (`busctl`, `qdbus`) and subprocesses are explicitly inspected, with non-zero exits logged transparently to stderr via `knot_log_warn` or `knot_log_err`.
-
-### Universal Integrity Suite (`tests/test_psl_integrity.sh`)
-Automated CI validation executes across 5 exhaustive audits:
-1. **Audit 1: Forbidden Pattern Scan**: Recursively inspects all `.sh`, `.py`, and binary scripts for error-swallowing regex patterns.
-2. **Audit 2: Shell Hygiene**: Verifies that every shell script declares `set -euo pipefail`.
-3. **Audit 3: Shell Syntax Validation**: Executes `bash -n` across 100% of shell scripts to detect syntax anomalies.
-4. **Audit 4: Python Syntax & Exception Hygiene**: Compiles AST trees for all Python modules, ensuring zero bare `except:` or swallowed exception patterns.
-5. **Audit 5: Executable Permissions**: Enforces `+x` executable bits across all `bin/*` binaries and `tests/*.sh` test runners.
+- **Zero Error Swallowing**: `2>/dev/null`, `&>/dev/null`, `> /dev/null 2>&1`, `|| true`, and `|| :` are banned across production scripts, libraries, and tests.
+- **Python Exception Hygiene**: Bare `except:` and swallowed `except ...: pass` blocks are forbidden.
+- **Shell Hygiene**: All shell scripts enforce `set -euo pipefail`.
+- **POSIX Probing & Systemd Checks**: Use `command -v <cmd> >/dev/null` (no stderr redirection) and `systemctl --user is-active --quiet <unit>`.
+- **Automated Gate**: `tests/test_psl_integrity.sh` audits forbidden patterns, shell hygiene, `bash -n`, Python AST hygiene, and executable permissions.
