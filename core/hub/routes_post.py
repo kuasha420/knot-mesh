@@ -439,6 +439,23 @@ def _post_council(handler: Any, path: str, body: dict[str, Any]) -> None:
     handler._send_json(res, 201)
 
 
+def _post_topology_identify(handler: Any, _path: str, body: Any) -> None:
+    if not isinstance(body, dict):
+        handler._send_error("Request body must be a JSON object", 400)
+        return
+    bg = str(body.get("bg", "white")).strip().lower()
+    if bg not in ("white", "black", "neon"):
+        bg = "white"
+    try:
+        duration = max(1, min(120, int(body.get("duration", 15))))
+    except (ValueError, TypeError):
+        handler._send_error("Field 'duration' must be an integer", 400)
+        return
+    payload = {"bg": bg, "duration": duration, "timestamp": int(time.time())}
+    broadcast_event("display_identify", payload)
+    handler._send_json({"ok": True, **payload}, 200)
+
+
 def _post_topology(handler: Any, path: str, body: dict[str, Any]) -> None:
     if path == "/topology/align":
         knot_bin = shutil.which("knot") or os.path.expanduser("~/.local/bin/knot")
@@ -507,6 +524,7 @@ POST_ROUTES: dict[str, PostHandlerFn] = {
     "/council/threads": _post_council,
     "/topology": _post_topology,
     "/topology/align": _post_topology,
+    "/topology/identify": _post_topology_identify,
 }
 
 

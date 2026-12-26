@@ -146,7 +146,7 @@ def extract_topology_constraints(
     """
     co_edge_pairs: Set[Tuple[str, str]] = set()
     direct_edge_pairs: Set[Tuple[str, str]] = set()
-    anchor_id = topology_data.get("anchor", "desktop")
+    anchor_id = topology_data.get("anchor", "")
 
     layout = topology_data.get("layout", {})
     for src_node, edges in layout.items():
@@ -198,27 +198,34 @@ def resolve_swarm_palette(
     topology_data: Dict[str, Any] = {}
     if topology_path and os.path.exists(topology_path):
         try:
-            with open(topology_path, "r") as f:
+            with open(topology_path, "r", encoding="utf-8") as f:
                 topology_data = json.load(f)
-        except Exception:
+        except (OSError, json.JSONDecodeError) as e:
+            sys.stderr.write(f"Notice: [palette] Failed to parse topology {topology_path}: {e}\n")
             topology_data = {}
 
     co_edge_pairs, direct_edge_pairs, anchor_id = extract_topology_constraints(topology_data)
 
     if not nodes_dir:
-        candidate_nodes = os.path.join(swarm_root, "nodes")
-        if os.path.isdir(candidate_nodes):
-            nodes_dir = candidate_nodes
+        for candidate_nodes in (
+            os.path.join(swarm_root, "nodes"),
+            os.path.join("/etc/knot/swarms.d", swarm_id, "nodes"),
+        ):
+            if os.path.isdir(candidate_nodes):
+                nodes_dir = candidate_nodes
+                break
 
     node_manifests: Dict[str, Dict[str, Any]] = {}
     if nodes_dir and os.path.isdir(nodes_dir):
-        for fname in os.listdir(nodes_dir):
+        for fname in sorted(os.listdir(nodes_dir)):
             if fname.endswith(".json"):
                 nid = fname[:-5]
                 try:
-                    with open(os.path.join(nodes_dir, fname), "r") as f:
-                        node_manifests[nid] = json.load(f)
-                except Exception as e:
+                    with open(os.path.join(nodes_dir, fname), "r", encoding="utf-8") as f:
+                        manifest = json.load(f)
+                    can_id = str(manifest.get("id") or nid) if isinstance(manifest, dict) else nid
+                    node_manifests[can_id] = manifest if isinstance(manifest, dict) else {}
+                except (OSError, json.JSONDecodeError) as e:
                     sys.stderr.write(f"Notice: [palette] Failed to parse node manifest {fname}: {e}\n")
 
     all_nodes_set: Set[str] = set()
@@ -226,8 +233,11 @@ def resolve_swarm_palette(
         all_nodes_set.update(node_ids)
     all_nodes_set.update(node_manifests.keys())
     all_nodes_set.update(topology_data.get("screens", []))
-    if not all_nodes_set:
-        all_nodes_set = {"desktop", "laptop", "rog-ally", "steamdeck"}
+    if anchor_id:
+        all_nodes_set.add(anchor_id)
+    layout_data = topology_data.get("layout", {})
+    if isinstance(layout_data, dict):
+        all_nodes_set.update(layout_data.keys())
 
     n_count = len(all_nodes_set)
     effective_peer_delta = min(min_peer_delta, max(15.0, 320.0 / max(1, n_count)))

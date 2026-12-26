@@ -362,7 +362,12 @@ def _get_council_thread_subpath(handler: Any, path: str, query: QueryDict) -> No
 
 
 def _get_swarm_activity(handler: Any, _path: str, query: QueryDict) -> None:
-    timeout = int(query.get("timeout", [1800])[0])
+    raw_timeout = query.get("timeout", query.get("timeout_sec", ["1800"]))[0]
+    try:
+        timeout = int(raw_timeout)
+    except (ValueError, TypeError):
+        handler._send_error("Invalid timeout parameter", 400)
+        return
     handler._send_json(handler.db.get_swarm_activity(idle_timeout_sec=timeout))
 
 

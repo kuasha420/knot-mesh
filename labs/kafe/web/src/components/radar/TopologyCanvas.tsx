@@ -124,9 +124,13 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
     return <Monitor className="w-4 h-4 text-night-cyan" />;
   };
 
-  const anchorId = topology?.anchor || 'rog-ally';
+  const anchorId =
+    topology?.anchor ||
+    Object.keys(topology?.nodes || {})[0] ||
+    nodes[0]?.node_id ||
+    '';
   const layout = topology?.layout || {};
-  const anchorLayout = layout[anchorId] || {};
+  const anchorLayout = anchorId ? layout[anchorId] || {} : {};
 
   // Extract spatial placements relative to anchor
   const leftLink = anchorLayout['left'];
@@ -402,8 +406,14 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                 </div>
               )}
 
-              {/* Center Anchor Screen (e.g. rog-ally desktop monitor) */}
-              {renderScreenCard(anchorId, 'Center Primary (Anchor)', true)}
+              {/* Center Anchor Screen */}
+              {anchorId ? (
+                renderScreenCard(anchorId, 'Center Primary (Anchor)', true)
+              ) : (
+                <div className="border border-dashed border-night-border/40 rounded-xl p-6 min-w-[260px] text-center text-xs text-night-muted/70 flex items-center justify-center">
+                  No active anchor node in topology
+                </div>
+              )}
 
               {/* Horizontal Crossover Arrow (Right) */}
               {rightNodeId && (
@@ -457,7 +467,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         isOpen={isCalibrationOverlayOpen}
         onClose={() => setIsCalibrationOverlayOpen(false)}
         nodeId={anchorId}
-        outputs={topology?.nodes?.[anchorId]?.display?.outputs || []}
+        outputs={anchorId ? topology?.nodes?.[anchorId]?.display?.outputs || [] : []}
         bg="white"
         duration={15}
       />

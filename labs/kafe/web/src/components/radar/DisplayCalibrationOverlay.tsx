@@ -14,7 +14,7 @@ export interface DisplayCalibrationOverlayProps {
 export const DisplayCalibrationOverlay: React.FC<DisplayCalibrationOverlayProps> = ({
   isOpen: initialIsOpen = false,
   onClose,
-  nodeId = 'rog-ally',
+  nodeId = '',
   outputs = [],
   bg: initialBg = 'white',
   duration: initialDuration = 15,
@@ -182,7 +182,7 @@ export const DisplayCalibrationOverlay: React.FC<DisplayCalibrationOverlayProps>
         <div className="flex items-center gap-4 mb-2">
           <Monitor className="w-16 h-16 stroke-[2.5]" />
           <h1 className="text-7xl md:text-9xl font-black tracking-tight font-mono uppercase">
-            {nodeId}
+            {nodeId || 'UNASSIGNED'}
           </h1>
         </div>
 

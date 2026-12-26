@@ -91,7 +91,7 @@ class HubClient:
         return bool(resp and resp.get("ok"))
 
     def get_swarm_activity(self, timeout_sec: int = 1800) -> dict:
-        data = self._get(f"/swarm/activity?timeout_sec={timeout_sec}", timeout=3.0)
+        data = self._get(f"/swarm/activity?timeout={timeout_sec}", timeout=3.0)
         if data and isinstance(data, dict):
             return data
         return {"active": False, "reasons": ["hub_unreachable"]}

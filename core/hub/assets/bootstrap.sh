@@ -19,6 +19,8 @@ PIN="__PIN__"
 FP_SHORT="__FP_SHORT__"
 INSTALL_DIR="$HOME/.local/share/knot-mesh"
 BIN_DIR="$HOME/.local/bin"
+TLS_DIR="$HOME/.config/knot/tls"
+HUB_CERT="$TLS_DIR/hub.crt"
 
 echo -e "${C_CYAN}${C_BOLD}"
 cat << 'EOF_BANNER'
@@ -32,14 +34,15 @@ EOF_BANNER
 echo -e "${C_RESET}${C_DIM}         Zero-Setup Strand Onboarding for Arch Linux / KDE Plasma 6 Wayland${C_RESET}\n"
 echo -e "${C_CYAN}[•] Initiating onboarding to Anchor at ${C_BOLD}${ANCHOR_HOST}:${ANCHOR_PORT}${C_RESET}..."
 
-# Step 1: Cryptographic TLS Fingerprint Pinning
+# Step 1: Cryptographic TLS Fingerprint Pinning & PEM Persistence
 echo -e "${C_CYAN}[•] Cryptographically verifying Anchor TLS certificate...${C_RESET}"
 python3 -c '
-import sys, socket, ssl, hashlib
+import os, sys, socket, ssl, hashlib
 
 host = sys.argv[1]
 port = int(sys.argv[2])
 expected_fp = sys.argv[3].lower()
+cert_out = sys.argv[4]
 
 ctx = ssl.create_default_context()
 ctx.check_hostname = False
@@ -56,26 +59,41 @@ try:
             if not fp.startswith(expected_fp):
                 print("SECURITY ALERT: Certificate mismatch! Expected " + expected_fp + ", received " + fp, file=sys.stderr)
                 sys.exit(1)
-            print("[✓] Anchor TLS verified: " + fp[:16] + "...")
+            os.makedirs(os.path.dirname(cert_out), mode=0o700, exist_ok=True)
+            pem = ssl.DER_cert_to_PEM_cert(der)
+            with open(cert_out, "w", encoding="utf-8") as cf:
+                cf.write(pem)
+            os.chmod(cert_out, 0o644)
+            print("[✓] Anchor TLS verified & pinned: " + fp[:16] + "... -> " + cert_out)
 except (OSError, ssl.SSLError, ValueError) as e:
     print("TLS verification failed: " + str(e), file=sys.stderr)
     sys.exit(1)
-' "$ANCHOR_HOST" "$ANCHOR_PORT" "$FP_SHORT"
+' "$ANCHOR_HOST" "$ANCHOR_PORT" "$FP_SHORT" "$HUB_CERT"
 
-# Step 2: Download distribution bundle directly from Anchor over LAN
+# Step 2: Download distribution bundle directly from Anchor over LAN (pinned TLS)
 echo -e "${C_CYAN}[•] Downloading Knot Mesh bundle directly from Anchor over LAN...${C_RESET}"
 mkdir -p "$INSTALL_DIR"
-curl -kfsSL "https://${ANCHOR_HOST}:${ANCHOR_PORT}/dist/knot-mesh.tar.gz" | tar -xzf - -C "$(dirname "$INSTALL_DIR")"
+curl --cacert "$HUB_CERT" -fsSL "https://${ANCHOR_HOST}:${ANCHOR_PORT}/dist/knot-mesh.tar.gz" | tar -xzf - -C "$(dirname "$INSTALL_DIR")"
 
 # Step 3: Setup command symlinks and permissions
 echo -e "${C_CYAN}[•] Configuring Knot binaries and permissions...${C_RESET}"
 mkdir -p "$BIN_DIR"
-ln -sf "$INSTALL_DIR/bin/knot" "$BIN_DIR/knot"
-ln -sf "$INSTALL_DIR/bin/knot-installer" "$BIN_DIR/knot-installer"
-ln -sf "$INSTALL_DIR/bin/knot-autounlock" "$BIN_DIR/knot-autounlock"
-ln -sf "$INSTALL_DIR/bin/knot-agent" "$BIN_DIR/knot-agent"
-ln -sf "$INSTALL_DIR/bin/knot-stripd" "$BIN_DIR/knot-stripd"
-chmod +x "$INSTALL_DIR/bin/knot" "$INSTALL_DIR/bin/knot-installer" "$INSTALL_DIR/bin/knot-autounlock" "$INSTALL_DIR/bin/knot-agent" "$INSTALL_DIR/bin/knot-stripd"
+BIN_NAMES=(
+  "knot"
+  "knot-installer"
+  "knot-agent"
+  "knot-hub"
+  "knot-autounlock"
+  "knot-stripd"
+  "knot-vmon-keepalive"
+  "knot-vmon-patch-krdp"
+)
+for bin_name in "${BIN_NAMES[@]}"; do
+  if [ -f "$INSTALL_DIR/bin/$bin_name" ]; then
+    chmod +x "$INSTALL_DIR/bin/$bin_name"
+    ln -sf "$INSTALL_DIR/bin/$bin_name" "$BIN_DIR/$bin_name"
+  fi
+done
 chmod +x "$INSTALL_DIR/core/installer/display.sh" "$INSTALL_DIR/core/installer/enroll.py"
 
 export PATH="$BIN_DIR:$PATH"

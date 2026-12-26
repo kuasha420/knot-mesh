@@ -80,10 +80,8 @@ class WorkspaceRepository:
 
     def sync_native_antigravity_projects(self, conn: Optional[sqlite3.Connection] = None) -> None:
         """Sync native Antigravity project JSON files into the SQLite projects registry."""
-        close_at_end = False
         if conn is None:
             conn = self._db.get_connection()
-            close_at_end = True
 
         projects_dir = os.path.expanduser("~/.gemini/config/projects")
         now = int(time.time())
@@ -128,11 +126,7 @@ class WorkspaceRepository:
                                 now,
                             ),
                         )
-                        main_conv_id = (
-                            f"{pid}-main"
-                            if pid not in ("1da6ae24-e267-49d2-8aac-44bdf83d7d0e", "knot")
-                            else "main"
-                        )
+                        main_conv_id = "main" if pid == "knot" else f"{pid}-main"
                         conn.execute(
                             """
                             INSERT OR IGNORE INTO conversations (id, project_id, title, description, created_by, created_at, updated_at)
@@ -171,9 +165,6 @@ class WorkspaceRepository:
                 FROM messages GROUP BY conv_id
                 """
             )
-
-        if close_at_end:
-            conn.close()
 
     def list_projects(self) -> list[dict[str, Any]]:
         conn = self._db.get_connection()

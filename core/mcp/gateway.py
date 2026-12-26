@@ -32,7 +32,7 @@ from core.mcp.client import KnotHubClient
 
 __all__ = ["KnotHubClient", "KnotMCPGateway", "load_gateway_version", "run_stdio_server"]
 
-DEFAULT_VERSION = "1.0.0-rc7"
+DEFAULT_VERSION = "1.0.0-rc6"
 DEFAULT_PRIMARY_MODEL = os.environ.get("KNOT_ANCHOR_MODEL", "gemini-4-neon-high")
 DEFAULT_FAST_MODEL = os.environ.get("KNOT_STRAND_MODEL", "gemini-helium-high")
 

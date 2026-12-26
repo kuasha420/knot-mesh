@@ -143,7 +143,17 @@ def get_distribution_bundle() -> bytes:
                         return None
                 return tarinfo
 
-            for item in ("bin", "core", "systemd", "templates", "install.sh", "LICENSE", "README.md"):
+            for item in (
+                "bin",
+                "core",
+                "runtime",
+                "systemd",
+                "templates",
+                "VERSION",
+                "install.sh",
+                "LICENSE",
+                "README.md",
+            ):
                 path = os.path.join(REPO_ROOT, item)
                 if os.path.exists(path):
                     tar.add(path, arcname=f"knot-mesh/{item}", filter=tar_filter)

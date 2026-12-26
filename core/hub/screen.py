@@ -285,10 +285,33 @@ def _read_stale_cache(cache_file: str) -> Optional[bytes]:
     return None
 
 
+def _get_local_node_id() -> str:
+    env_id = os.environ.get("KNOT_NODE_ID", "").strip()
+    if env_id:
+        return env_id.lower()
+    node_id_path = os.path.expanduser("~/.config/knot/node_id")
+    if os.path.isfile(node_id_path):
+        try:
+            with open(node_id_path, "r", encoding="utf-8") as handle:
+                val = handle.read().strip()
+                if val:
+                    return val.lower()
+        except OSError as exc:
+            sys.stderr.write(f"[knot-hub] Error reading {node_id_path}: {exc}\n")
+    return ""
+
+
 def _is_local_node(node_id: str, manifest: dict[str, Any]) -> bool:
     local_hostname = socket.gethostname().lower()
+    local_ids = {local_hostname, "localhost"}
+    local_node_id = _get_local_node_id()
+    if local_node_id:
+        local_ids.add(local_node_id)
+    canonical_local = get_canonical_node_id(local_hostname).lower()
+    if canonical_local and canonical_local != "unknown":
+        local_ids.add(canonical_local)
     return (
-        node_id.lower() in (local_hostname, "desktop", "localhost")
+        node_id.lower() in local_ids
         or manifest.get("role") == "anchor"
         or manifest.get("ip_hint") in ("127.0.0.1", "::1")
     )

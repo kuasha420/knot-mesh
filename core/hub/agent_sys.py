@@ -36,7 +36,11 @@ def _read_text_file(path: str) -> str:
 
 
 def get_active_swarm_id(default: str = "home") -> str:
-    """Returns the active swarm identifier from runtime or user state files."""
+    """Returns the active swarm identifier from env, runtime/state files, or sorted swarm manifests."""
+    env_swarm = os.environ.get("KNOT_ACTIVE_SWARM", "").strip()
+    if env_swarm and env_swarm != "none":
+        return env_swarm
+
     user_home = os.environ.get("HOME", os.path.expanduser("~"))
     candidates = (
         "/run/knot/active_swarm",
@@ -47,6 +51,19 @@ def get_active_swarm_id(default: str = "home") -> str:
             val = _read_text_file(active_file)
             if val and val != "none":
                 return val
+
+    swarms_dir = os.path.join(user_home, ".config/knot/swarms")
+    if os.path.isdir(swarms_dir):
+        try:
+            for entry in sorted(os.listdir(swarms_dir)):
+                swarm_path = os.path.join(swarms_dir, entry)
+                if os.path.isfile(os.path.join(swarm_path, "topology.json")) or os.path.isfile(
+                    os.path.join(swarm_path, "swarm.conf")
+                ):
+                    return entry
+        except OSError as err:
+            sys.stderr.write(f"Notice: [agent_sys] Failed to list {swarms_dir}: {err}\n")
+
     return default
 
 
@@ -61,7 +78,7 @@ def _load_node_manifest(node_id: str) -> dict | None:
     hostname = socket.gethostname().lower()
     target_id = node_id.lower()
     try:
-        entries = os.listdir(nodes_dir)
+        entries = sorted(os.listdir(nodes_dir))
     except OSError as err:
         sys.stderr.write(f"Notice: [agent_sys] Failed to list {nodes_dir}: {err}\n")
         return None
@@ -167,28 +184,36 @@ def detect_node_id() -> str:
 
 
 def _detect_gpu_capabilities() -> list[str]:
-    """Probes local GPU hardware via nvidia-smi and lspci."""
+    """Probes local GPU hardware via nvidia-smi and lspci using generic vendor/runtime tags."""
     gpu_caps: list[str] = []
     if shutil.which("nvidia-smi"):
         try:
             proc = subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True, timeout=3)
-            if proc.returncode == 0:
-                gpu_caps.extend(["gpu_cuda", "nvidia_gpu"])
-                if "rtx 3050" in proc.stdout.lower():
-                    gpu_caps.append("rtx_3050")
+            if proc.returncode == 0 and proc.stdout.strip():
+                gpu_caps.extend(["gpu", "gpu_cuda", "nvidia_cuda", "nvidia_gpu"])
         except (OSError, subprocess.SubprocessError) as err:
             sys.stderr.write(f"Notice: [agent_sys] nvidia-smi probe failed: {err}\n")
 
     if shutil.which("lspci"):
         try:
             proc = subprocess.run(["lspci"], capture_output=True, text=True, timeout=3)
-            out_lower = proc.stdout.lower()
-            if proc.returncode == 0 and ("radeon" in out_lower or "amd" in out_lower):
-                gpu_caps.append("amd_gpu")
+            if proc.returncode == 0:
+                gpu_lines = [
+                    line.lower()
+                    for line in proc.stdout.splitlines()
+                    if any(k in line.lower() for k in ("vga", "3d", "display"))
+                ]
+                gpu_text = "\n".join(gpu_lines) if gpu_lines else proc.stdout.lower()
+                if "radeon" in gpu_text or "amd" in gpu_text or "ati" in gpu_text:
+                    gpu_caps.extend(["gpu", "amd_gpu"])
+                    if shutil.which("rocminfo") or os.path.exists("/opt/rocm"):
+                        gpu_caps.extend(["amd_rocm", "rocm"])
+                if "intel" in gpu_text:
+                    gpu_caps.extend(["gpu", "intel_gpu"])
         except (OSError, subprocess.SubprocessError) as err:
             sys.stderr.write(f"Notice: [agent_sys] lspci probe failed: {err}\n")
 
-    return gpu_caps
+    return list(dict.fromkeys(gpu_caps))
 
 
 def _detect_hardware_profile_caps(arch: str) -> list[str]:
@@ -306,7 +331,7 @@ def resolve_hub_url() -> str:
     my_host = socket.gethostname().lower()
     user_home = os.environ.get("HOME", os.path.expanduser("~"))
     knot_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
-    active_id = get_active_swarm_id(default="office")
+    active_id = get_active_swarm_id(default="home")
 
     conf_candidates = (
         f"/etc/knot/swarms.d/{active_id}.conf",
@@ -336,7 +361,13 @@ def resolve_hub_url() -> str:
             break
 
     if not anchor_id:
-        anchor_id = "desktop"
+        topo_path = os.path.join(user_home, f".config/knot/swarms/{active_id}/topology.json")
+        if os.path.isfile(topo_path):
+            try:
+                with open(topo_path, "r", encoding="utf-8") as tf:
+                    anchor_id = str(json.load(tf).get("anchor") or "").strip()
+            except (OSError, ValueError, json.JSONDecodeError) as err:
+                sys.stderr.write(f"Notice: [agent_sys] Failed to parse topology {topo_path}: {err}\n")
 
     if my_host in (anchor_host.lower(), anchor_id.lower()):
         return f"https://127.0.0.1:{hub_port}"
@@ -346,7 +377,7 @@ def resolve_hub_url() -> str:
         return f"https://127.0.0.1:{hub_port}"
 
     resolver = os.path.join(knot_root, "core/resolver.sh")
-    if os.path.exists(resolver):
+    if anchor_id and os.path.exists(resolver):
         try:
             proc = subprocess.run([resolver, anchor_id, str(hub_port)], capture_output=True, text=True, timeout=3)
             ip = proc.stdout.strip()
