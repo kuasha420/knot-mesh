@@ -43,7 +43,6 @@ GATEWAY_MAC="${target_mac:-}"
 GATEWAY_MACS="${target_mac:-}"
 SSID="${target_ssid:-}"
 SUBNET="$subnet"
-HUB_PORT=4242
 ALLOW_NOPASSWD_SUDO="true"
 ALLOW_DESKFLOW_KVM="true"
 SWARM_EOF
@@ -331,7 +330,6 @@ dispatch_user_services() {
     if uname="$(id -nu "$u" 2>&1)"; then
       case "$role" in
         anchor)
-          run_user_service_cmd "$u" "$uname" systemctl --user start knot-hub.service
           if [ "$prev_role" != "anchor" ]; then
             run_user_service_cmd "$u" "$uname" systemctl --user restart knot-deskflow.service
           else
@@ -343,7 +341,6 @@ dispatch_user_services() {
           run_user_service_cmd "$u" "$uname" systemctl --user start knot-autologin-reconcile.timer
           ;;
         strand)
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-hub.service
           if [ "$prev_role" != "strand" ]; then
             run_user_service_cmd "$u" "$uname" systemctl --user restart knot-deskflow.service
           else
@@ -356,7 +353,6 @@ dispatch_user_services() {
           run_user_service_cmd "$u" "$uname" systemctl --user stop knot-autologin-reconcile.service
           ;;
         standalone)
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-hub.service
           run_user_service_cmd "$u" "$uname" systemctl --user stop knot-deskflow.service
           run_user_service_cmd "$u" "$uname" systemctl --user stop knot-stripd.service
           run_user_service_cmd "$u" "$uname" systemctl --user stop knot-kdeconnect-reconcile.timer
@@ -396,7 +392,7 @@ reconcile_state() {
 
     # Dynamic role orchestration (Anchor Server vs Strand Client)
     if is_local_anchor "$active_swarm"; then
-      logger -t knot-guard "Node is ANCHOR for swarm [$active_swarm]. Orchestrating Hub & Deskflow Server."
+      logger -t knot-guard "Node is ANCHOR for swarm [$active_swarm]. Orchestrating Deskflow Server."
       dispatch_user_services "anchor"
     else
       logger -t knot-guard "Node is STRAND for swarm [$active_swarm]. Checking autologin status."
@@ -438,7 +434,7 @@ reconcile_state() {
       logger -t knot-guard "Purged residual /etc/plasmalogin.conf in standalone mode"
     fi
 
-    # 3. Stop Deskflow & Hub across all sessions
+    # 3. Stop Deskflow & mesh services across all sessions
     dispatch_user_services "standalone"
   fi
 }

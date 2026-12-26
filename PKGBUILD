@@ -57,14 +57,20 @@ package() {
         install -Dm644 VERSION "${destdir}/VERSION"
     fi
 
-    # Copy systemd units and install system-wide user units targeting /usr/bin
+    # Copy systemd units and install the 7 system-wide user units targeting /usr/bin
     if [ -d "systemd" ]; then
-        cp -r systemd "${destdir}/"
-        mkdir -p "${pkgdir}/usr/lib/systemd/user"
-        for unit in systemd/*.service systemd/*.timer; do
+        mkdir -p "${destdir}/systemd" "${pkgdir}/usr/lib/systemd/user"
+        for unit_name in \
+            knot-autologin-reconcile.service \
+            knot-autologin-reconcile.timer \
+            knot-deskflow.service \
+            knot-guard.service \
+            knot-kdeconnect-reconcile.service \
+            knot-kdeconnect-reconcile.timer \
+            knot-stripd.service; do
+            local unit="systemd/${unit_name}"
             [ -f "$unit" ] || continue
-            local unit_name
-            unit_name="$(basename "$unit")"
+            install -Dm644 "$unit" "${destdir}/systemd/${unit_name}"
             case "$unit_name" in
                 knot-deskflow.service|knot-guard.service)
                     install -Dm644 "$unit" "${pkgdir}/usr/lib/systemd/user/${unit_name}"
@@ -77,8 +83,8 @@ package() {
         done
     fi
 
-    # Symlink all 8 executables to /usr/bin
-    for bin_name in knot knot-installer knot-agent knot-hub knot-autounlock knot-stripd knot-vmon-keepalive knot-vmon-patch-krdp; do
+    # Symlink all 6 executables to /usr/bin
+    for bin_name in knot knot-installer knot-autounlock knot-stripd knot-vmon-keepalive knot-vmon-patch-krdp; do
         ln -sf "/usr/lib/knot-mesh/bin/${bin_name}" "${pkgdir}/usr/bin/${bin_name}"
     done
 

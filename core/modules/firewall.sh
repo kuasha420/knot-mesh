@@ -28,15 +28,14 @@ firewall_configure() {
       sudo ufw insert 4 allow from "$subnet" to any port 1714:1764 proto udp comment 'knot-kde-udp'
       sudo ufw insert 5 allow from "$subnet" to any port 1714:1764 proto tcp comment 'knot-kde-tcp'
       sudo ufw insert 6 allow from "$subnet" to any port 24800 proto tcp comment 'knot-kvm'
-      sudo ufw insert 7 allow from "$subnet" to any port 4242 proto tcp comment 'knot-hub'
-      sudo ufw insert 8 allow from "$subnet" to any port 5900:5910 proto tcp comment 'knot-vmon'
+      sudo ufw insert 7 allow from "$subnet" to any port 5900:5910 proto tcp comment 'knot-vmon'
       sudo ufw reload >/dev/null
       knot_log_ok "UFW rules successfully inserted ahead of deny rules."
     else
       # Ensure current port is allowed
       sudo ufw insert 1 allow from "$subnet" to any port "$ssh_port" proto tcp comment 'knot-ssh-active' >/dev/null
       if ! sudo ufw status | grep -q "knot-vmon"; then
-        sudo ufw insert 8 allow from "$subnet" to any port 5900:5910 proto tcp comment 'knot-vmon'
+        sudo ufw insert 7 allow from "$subnet" to any port 5900:5910 proto tcp comment 'knot-vmon'
         sudo ufw reload >/dev/null
         knot_log_ok "UFW: Inserted knot-vmon (5900:5910/tcp)."
       fi
@@ -51,7 +50,6 @@ firewall_configure() {
     sudo firewall-cmd --permanent --zone=public --add-rich-rule="rule family=\"ipv4\" source address=\"$subnet\" service name=\"ssh\" accept" >/dev/null
     sudo firewall-cmd --permanent --zone=public --add-service=kdeconnect >/dev/null
     sudo firewall-cmd --permanent --zone=public --add-service=mdns >/dev/null
-    sudo firewall-cmd --permanent --zone=public --add-port=4242/tcp >/dev/null
     sudo firewall-cmd --permanent --zone=public --add-port=24800/tcp >/dev/null
     sudo firewall-cmd --permanent --zone=public --add-port=5900-5910/tcp >/dev/null
     sudo firewall-cmd --reload >/dev/null
@@ -124,7 +122,7 @@ firewall_verify_vmon() {
         knot_log_ok "UFW: Virtual Monitor ports 5900:5950/tcp are allowed."
       else
         knot_log_warn "UFW: Missing Virtual Monitor rules for subnet $subnet; inserting..."
-        sudo ufw insert 8 allow from "$subnet" to any port 5900:5950 proto tcp comment 'knot-vmon'
+        sudo ufw insert 7 allow from "$subnet" to any port 5900:5950 proto tcp comment 'knot-vmon'
         sudo ufw reload >/dev/null
         knot_log_ok "UFW rules applied for Virtual Monitor."
       fi

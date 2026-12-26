@@ -395,20 +395,21 @@ deskflow_backup_drifted_cert() {
 deskflow_fetch_anchor_cert() {
   local anchor_host="$1"
   local anchor_target="${2:-$anchor_host}"
-  local hub_port="${3:-4242}"
-  local out_path="$4"
-  local curl_err=""
+  local out_path="${3:-}"
+  if [ $# -ge 4 ]; then
+    out_path="$4"
+  fi
+  if [ -z "$out_path" ]; then
+    knot_log_err "deskflow_fetch_anchor_cert: output path is required."
+    return 1
+  fi
 
-  if curl_err="$(knot_curl_hub -fsSL --max-time 10 "https://${anchor_host}:${hub_port}/dist/deskflow.pem" -o "$out_path" 2>&1)"; then
-    if deskflow_cert_sha256 "$out_path" >/dev/null; then
-      chmod 600 "$out_path"
-      return 0
-    fi
-    knot_log_warn "Fetched payload from https://${anchor_host}:${hub_port}/dist/deskflow.pem is not a valid X.509 certificate."
-    rm -f "$out_path"
-  else
-    knot_log_warn "Failed to fetch Deskflow TLS certificate from https://${anchor_host}:${hub_port}/dist/deskflow.pem: $curl_err"
-    rm -f "$out_path"
+  local candidates=()
+  if [ -n "$anchor_target" ]; then
+    candidates+=("$anchor_target")
+  fi
+  if [ -n "$anchor_host" ] && [ "$anchor_host" != "$anchor_target" ]; then
+    candidates+=("$anchor_host")
   fi
 
   local knot_cli="${KNOT_CLI:-}"
@@ -416,19 +417,67 @@ deskflow_fetch_anchor_cert() {
     knot_cli="$(command -v knot)"
   fi
 
+  local ssh_port=22
+  local a_manifest=""
+  if a_manifest="$(knot_get_manifest_path "$anchor_target" 2>&1)" && [ -r "$a_manifest" ]; then
+    local parsed_port=""
+    parsed_port="$(awk -F: '/"port":/ {gsub(/[^0-9]/, "", $2); print $2; exit}' "$a_manifest")"
+    if [ -n "$parsed_port" ]; then
+      ssh_port="$parsed_port"
+    fi
+  fi
+
+  local candidate=""
+  for candidate in "${candidates[@]}"; do
+    local tmp_err=""
+    tmp_err="$(mktemp)"
+    if ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$candidate" \
+      'cat "$HOME/.config/Deskflow/tls/deskflow.pem"' > "$out_path" 2>"$tmp_err"; then
+      rm -f "$tmp_err"
+      if deskflow_cert_sha256 "$out_path" >/dev/null; then
+        chmod 600 "$out_path"
+        return 0
+      fi
+      knot_log_warn "Fetched payload from Anchor '$candidate' (~/.config/Deskflow/tls/deskflow.pem) is not a valid X.509 certificate."
+      rm -f "$out_path"
+    else
+      local ssh_err=""
+      ssh_err="$(cat "$tmp_err")"
+      rm -f "$tmp_err"
+      knot_log_warn "Failed to fetch Deskflow TLS certificate from Anchor '$candidate' via SSH: $ssh_err"
+      rm -f "$out_path"
+    fi
+  done
+
   if [ -n "$knot_cli" ]; then
     local resolved_ip=""
-    if resolved_ip="$("$knot_cli" resolve "$anchor_target" "$hub_port" 2>&1)" && [ -n "$resolved_ip" ]; then
-      if curl_err="$(knot_curl_hub -fsSL --max-time 10 "https://${resolved_ip}:${hub_port}/dist/deskflow.pem" -o "$out_path" 2>&1)"; then
-        if deskflow_cert_sha256 "$out_path" >/dev/null; then
-          chmod 600 "$out_path"
-          return 0
+    if resolved_ip="$("$knot_cli" resolve "$anchor_target" "$ssh_port" 2>&1)" && [ -n "$resolved_ip" ]; then
+      local already_tried=0
+      for candidate in "${candidates[@]}"; do
+        if [ "$candidate" = "$resolved_ip" ]; then
+          already_tried=1
+          break
         fi
-        knot_log_warn "Fetched payload from https://${resolved_ip}:${hub_port}/dist/deskflow.pem is not a valid X.509 certificate."
-        rm -f "$out_path"
-      else
-        knot_log_warn "Failed to fetch Deskflow TLS certificate from https://${resolved_ip}:${hub_port}/dist/deskflow.pem: $curl_err"
-        rm -f "$out_path"
+      done
+      if [ "$already_tried" -eq 0 ]; then
+        local tmp_err=""
+        tmp_err="$(mktemp)"
+        if ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -p "$ssh_port" "$resolved_ip" \
+          'cat "$HOME/.config/Deskflow/tls/deskflow.pem"' > "$out_path" 2>"$tmp_err"; then
+          rm -f "$tmp_err"
+          if deskflow_cert_sha256 "$out_path" >/dev/null; then
+            chmod 600 "$out_path"
+            return 0
+          fi
+          knot_log_warn "Fetched payload from Anchor '$resolved_ip' (~/.config/Deskflow/tls/deskflow.pem) is not a valid X.509 certificate."
+          rm -f "$out_path"
+        else
+          local ssh_err=""
+          ssh_err="$(cat "$tmp_err")"
+          rm -f "$tmp_err"
+          knot_log_warn "Failed to fetch Deskflow TLS certificate from Anchor '$resolved_ip' via SSH: $ssh_err"
+          rm -f "$out_path"
+        fi
       fi
     fi
   fi
@@ -442,7 +491,6 @@ deskflow_sync_tls_trust() {
   local tls_dir="$3"
   local anchor_host="$4"
   local anchor_target="${5:-$anchor_host}"
-  local hub_port="${6:-4242}"
 
   mkdir -p "$tls_dir"
   chmod 700 "$tls_dir"
@@ -472,19 +520,19 @@ deskflow_sync_tls_trust() {
 
   local tmp_pem=""
   tmp_pem="$(mktemp "$tls_dir/.deskflow.pem.XXXXXX")"
-  if deskflow_fetch_anchor_cert "$anchor_host" "$anchor_target" "$hub_port" "$tmp_pem"; then
+  if deskflow_fetch_anchor_cert "$anchor_host" "$anchor_target" "$tmp_pem"; then
     local auth_fp=""
     auth_fp="$(deskflow_cert_sha256 "$tmp_pem")"
     if [ ! -f "$tls_dir/deskflow.pem" ]; then
       mv -f "$tmp_pem" "$tls_dir/deskflow.pem"
       chmod 600 "$tls_dir/deskflow.pem"
-      knot_log_ok "Synchronized Deskflow TLS certificate from Anchor Hub (${auth_fp:0:12}...)."
+      knot_log_ok "Synchronized Deskflow TLS certificate from Anchor via SSH (${auth_fp:0:12}...)."
     elif [ "$local_fp" != "$auth_fp" ]; then
-      knot_log_warn "Deskflow TLS certificate drift detected (local: ${local_fp}, Anchor Hub: ${auth_fp}). Repairing..."
+      knot_log_warn "Deskflow TLS certificate drift detected (local: ${local_fp}, Anchor: ${auth_fp}). Repairing..."
       deskflow_backup_drifted_cert "$tls_dir/deskflow.pem" "$home"
       mv -f "$tmp_pem" "$tls_dir/deskflow.pem"
       chmod 600 "$tls_dir/deskflow.pem"
-      knot_log_ok "Replaced drifted Deskflow TLS certificate with authoritative Anchor Hub certificate (${auth_fp:0:12}...)."
+      knot_log_ok "Replaced drifted Deskflow TLS certificate with authoritative Anchor certificate (${auth_fp:0:12}...)."
     else
       rm -f "$tmp_pem"
       chmod 600 "$tls_dir/deskflow.pem"
@@ -495,9 +543,9 @@ deskflow_sync_tls_trust() {
 
   rm -f "$tmp_pem"
   if [ -f "$tls_dir/deskflow.pem" ]; then
-    knot_log_warn "Anchor Hub unreachable; could not verify local Deskflow TLS certificate (${local_fp}). Leaving existing certificate and trust pins untouched."
+    knot_log_warn "Anchor unreachable over SSH; could not verify local Deskflow TLS certificate (${local_fp}). Leaving existing certificate and trust pins untouched."
   else
-    knot_log_warn "Anchor Hub unreachable and no local Deskflow TLS certificate exists. Refusing to generate or pin an unverified certificate."
+    knot_log_warn "Anchor unreachable over SSH and no local Deskflow TLS certificate exists. Refusing to generate or pin an unverified certificate."
   fi
   return 1
 }
@@ -513,11 +561,10 @@ deskflow_configure() {
 
   local anchor_host=""
   local anchor_id=""
-  local hub_port="4242"
   local active_swarm
   active_swarm="$(knot_get_active_swarm)"
   if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
-    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST="" HUB_PORT=""
+    local SWARM_ID="" ANCHOR_ID="" ANCHOR_HOST=""
     if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
       # shellcheck disable=SC1090
       source "/etc/knot/swarms.d/${active_swarm}.conf"
@@ -527,7 +574,6 @@ deskflow_configure() {
     fi
     anchor_id="${ANCHOR_ID:-}"
     anchor_host="${ANCHOR_HOST:-$anchor_id}"
-    hub_port="${HUB_PORT:-4242}"
   fi
 
   # 0. Ensure Deskflow package is installed
@@ -583,7 +629,7 @@ NOTIFY_EOF
   elif [ -n "$anchor_id" ] && [ "$my_host" = "$anchor_id" ]; then
     is_anchor=1
   fi
-  if ! deskflow_sync_tls_trust "$is_anchor" "$home" "$tls_dir" "${anchor_host:-desktop}" "${anchor_id:-${anchor_host:-desktop}}" "$hub_port"; then
+  if ! deskflow_sync_tls_trust "$is_anchor" "$home" "$tls_dir" "${anchor_host:-desktop}" "${anchor_id:-${anchor_host:-desktop}}"; then
     knot_log_warn "Deskflow TLS trust synchronization incomplete; refusing to pin an unverified certificate."
   fi
 

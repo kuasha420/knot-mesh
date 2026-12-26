@@ -8,9 +8,6 @@ if [ -z "${KNOT_ROOT:-}" ]; then
   KNOT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fi
 source "$KNOT_ROOT/core/lib.sh"
-if [ -f "$KNOT_ROOT/core/modules/antigravity.sh" ]; then
-  source "$KNOT_ROOT/core/modules/antigravity.sh"
-fi
 if [ -f "$KNOT_ROOT/core/modules/deskflow.sh" ]; then
   source "$KNOT_ROOT/core/modules/deskflow.sh"
 fi
@@ -245,20 +242,6 @@ doctor_check_local() {
   # 4. Deskflow TLS & Fingerprint Trust
   echo -e "\n${C_BOLD}[TLS Certificates & Security]${C_RESET}"
   local tls_dir="$HOME/.config/Deskflow/tls"
-  local hub_port="4242"
-  local h_cfg=""
-  if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
-    h_cfg="/etc/knot/swarms.d/${active_swarm}.conf"
-  elif [ -r "$HOME/.config/knot/swarms/${active_swarm}/swarm.conf" ]; then
-    h_cfg="$HOME/.config/knot/swarms/${active_swarm}/swarm.conf"
-  fi
-  if [ -n "$h_cfg" ]; then
-    local parsed_port=""
-    parsed_port="$(awk -F= '/^HUB_PORT=/ {gsub(/[^0-9]/, "", $2); print $2}' "$h_cfg" | tail -n1)"
-    if [ -n "$parsed_port" ]; then
-      hub_port="$parsed_port"
-    fi
-  fi
 
   local fp=""
   if [ -f "$tls_dir/deskflow.pem" ]; then
@@ -284,22 +267,22 @@ doctor_check_local() {
   if [ $is_anchor -eq 0 ]; then
     local tmp_auth_pem=""
     tmp_auth_pem="$(mktemp)"
-    if deskflow_fetch_anchor_cert "${anchor_host:-desktop}" "${anchor_id:-${anchor_host:-desktop}}" "$hub_port" "$tmp_auth_pem"; then
+    if deskflow_fetch_anchor_cert "${anchor_host:-desktop}" "${anchor_id:-${anchor_host:-desktop}}" "$tmp_auth_pem"; then
       local auth_fp=""
       auth_fp="$(deskflow_cert_sha256 "$tmp_auth_pem")"
       rm -f "$tmp_auth_pem"
       if [ -z "$fp" ]; then
-        doc_fail "Authoritative Anchor Hub TLS certificate available (${auth_fp:0:12}...) — run 'knot doctor --fix' to install"
+        doc_fail "Authoritative Anchor TLS certificate available (${auth_fp:0:12}...) — run 'knot doctor --repair' to install"
         failures=$((failures + 1))
       elif [ "$fp" = "$auth_fp" ]; then
-        doc_ok "Local TLS certificate matches authoritative Anchor Hub (${auth_fp:0:12}...)"
+        doc_ok "Local TLS certificate matches authoritative Anchor (${auth_fp:0:12}...)"
       else
-        doc_fail "Deskflow TLS certificate DRIFT detected (local: ${fp:0:12}..., Anchor Hub: ${auth_fp:0:12}...) — run 'knot doctor --fix' to repair"
+        doc_fail "Deskflow TLS certificate DRIFT detected (local: ${fp:0:12}..., Anchor: ${auth_fp:0:12}...) — run 'knot doctor --repair' to repair"
         failures=$((failures + 1))
       fi
     else
       rm -f "$tmp_auth_pem"
-      doc_warn "Unable to reach Anchor Hub (${anchor_host:-desktop}:${hub_port}) to verify local TLS certificate fingerprint"
+      doc_warn "Unable to reach Anchor (${anchor_host:-desktop}) via SSH to verify local TLS certificate fingerprint"
       warnings=$((warnings + 1))
     fi
   fi
@@ -311,16 +294,6 @@ doctor_check_local() {
   if [[ "$engines" =~ "firewalld" ]]; then
     local fw_ports
     if fw_ports="$(sudo -n firewall-cmd --list-ports 2>&1)"; then
-      if [ $is_anchor -eq 1 ]; then
-        if echo "$fw_ports" | grep -q "4242/tcp"; then
-          doc_ok "firewalld allows port 4242/tcp (Knot Hub / Onboarding)"
-        else
-          doc_fail "firewalld BLOCKS port 4242/tcp (Knot Hub / Onboarding)"
-          failures=$((failures + 1))
-        fi
-      else
-        doc_info "Strand node: inbound port 4242/tcp not required (Hub runs on Anchor)"
-      fi
       if echo "$fw_ports" | grep -q "24800/tcp"; then
         doc_ok "firewalld allows port 24800/tcp (Deskflow KVM)"
       else
@@ -333,16 +306,6 @@ doctor_check_local() {
   elif [[ "$engines" =~ "ufw" ]]; then
     local ufw_out
     if ufw_out="$(sudo -n ufw status 2>&1)"; then
-      if [ $is_anchor -eq 1 ]; then
-        if echo "$ufw_out" | grep -q "4242"; then
-          doc_ok "UFW allows port 4242/tcp (Knot Hub)"
-        else
-          doc_fail "UFW BLOCKS port 4242/tcp (Knot Hub)"
-          failures=$((failures + 1))
-        fi
-      else
-        doc_info "Strand node: inbound port 4242/tcp not required (Hub runs on Anchor)"
-      fi
       if echo "$ufw_out" | grep -q "24800"; then
         doc_ok "UFW allows port 24800/tcp (Deskflow KVM)"
       else
@@ -352,24 +315,6 @@ doctor_check_local() {
     fi
   else
     doc_ok "No restrictive firewall blocking local mesh ports (Engine: $engines)"
-  fi
-
-  if [ $is_anchor -eq 0 ]; then
-    local hub_addr="${anchor_host:-desktop}"
-    local h_port="4242"
-    if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
-      local parsed_port
-      parsed_port="$(awk -F= '/HUB_PORT=/ {gsub(/[^0-9]/, "", $2); print $2}' "/etc/knot/swarms.d/${active_swarm}.conf")"
-      [ -n "$parsed_port" ] && h_port="$parsed_port"
-    fi
-    if command -v curl >/dev/null; then
-      local probe_out=""
-      if probe_out="$(knot_curl_hub -fsSL --max-time 3 "https://${hub_addr}:${h_port}/health" 2>&1)"; then
-        doc_ok "Anchor Knot Hub (https://${hub_addr}:${h_port}/health) is reachable"
-      else
-        doc_info "Anchor Knot Hub (https://${hub_addr}:${h_port}/health) outbound probe: $probe_out"
-      fi
-    fi
   fi
 
   # 6. Auto-Unlock & Screen Session
@@ -689,44 +634,7 @@ doctor_check_local() {
     done
   fi
 
-  # 8. Antigravity Swarm Node Health
-  echo -e "\n${C_BOLD}[Antigravity Swarm Node Health]${C_RESET}"
-  if command -v antigravity_detect_cli >/dev/null && antigravity_detect_cli; then
-    local agy_ver="unknown"
-    local v_out=""
-    if v_out="$(antigravity_get_version 2>&1)"; then
-      agy_ver="$v_out"
-    fi
-    doc_ok "Antigravity CLI installed: version $agy_ver"
-
-    local agy_test_out="" agy_rc=0
-    agy_test_out="$(antigravity_exec_node "local" "ping" 2>&1)" || agy_rc=$?
-    if [ $agy_rc -eq 0 ] && echo "$agy_test_out" | grep -q '"status":[[:space:]]*"SUCCESS"'; then
-      local dur tok
-      dur="$(echo "$agy_test_out" | grep -o '"duration_seconds":[0-9.]*' | cut -d: -f2 | awk '{printf "%.2fs", $1}')"
-      tok="$(echo "$agy_test_out" | grep -o '"total_tokens":[0-9]*' | cut -d: -f2)"
-      doc_ok "Antigravity Swarm Agent: AUTHENTICATED & OPERATIONAL (${dur:-ok}, ${tok:-?} tokens)"
-    elif echo "$agy_test_out" | grep -qiE 'RESOURCE_EXHAUSTED|"error_code":[[:space:]]*429|code[[:space:]]*429|quota[[:space:]]*exhausted|rate[[:space:]]*limit'; then
-      local reset_msg="Subscription quota reached / 429"
-      if echo "$agy_test_out" | grep -qiE 'resets? in [^",]+|retry after [^",]+'; then
-        local r_val
-        r_val="$(echo "$agy_test_out" | grep -ioE 'resets? in [^",]+|retry after [^",]+' | head -n1)"
-        reset_msg="Subscription quota reached: $r_val / 429"
-      fi
-      doc_info "Antigravity Swarm Agent: AUTHENTICATED ($reset_msg)"
-    elif [ $agy_rc -eq 124 ]; then
-      doc_warn "Antigravity Swarm Agent: PROBE TIMED OUT (Backend latency or keyring unlock delay)"
-      warnings=$((warnings + 1))
-    else
-      doc_fail "Antigravity Swarm Agent: NOT LOGGED IN (run 'knot swarm test local' or 'agy' to log in)"
-      failures=$((failures + 1))
-    fi
-  else
-    doc_warn "Antigravity CLI (agy) is NOT installed on this node"
-    warnings=$((warnings + 1))
-  fi
-
-  # 9. Terminal Emulation & Terminfo Parity (Issue #64)
+  # 8. Terminal Emulation & Terminfo Parity (Issue #64)
   echo -e "\n${C_BOLD}[Terminal Emulation & Terminfo Parity]${C_RESET}"
   local cur_term="${TERM:-xterm-256color}"
   if command -v infocmp >/dev/null; then
@@ -1014,25 +922,11 @@ doctor_repair_local() {
     flatpak permission-set kde-authorized remote-desktop deskflow-core yes
   fi
 
-  # 4. Deskflow TLS sync (authoritative fingerprint verification & drift repair)
+  # 4. Deskflow TLS sync (authoritative fingerprint verification & drift repair via SSH)
   local cfg_dir="$HOME/.config/Deskflow"
   local tls_dir="$cfg_dir/tls"
-  local h_port="4242"
-  local h_cfg=""
-  if [ -r "/etc/knot/swarms.d/${active_swarm}.conf" ]; then
-    h_cfg="/etc/knot/swarms.d/${active_swarm}.conf"
-  elif [ -r "$user_home/.config/knot/swarms/${active_swarm}/swarm.conf" ]; then
-    h_cfg="$user_home/.config/knot/swarms/${active_swarm}/swarm.conf"
-  fi
-  if [ -n "$h_cfg" ]; then
-    local parsed_port=""
-    parsed_port="$(awk -F= '/^HUB_PORT=/ {gsub(/[^0-9]/, "", $2); print $2}' "$h_cfg" | tail -n1)"
-    if [ -n "$parsed_port" ]; then
-      h_port="$parsed_port"
-    fi
-  fi
 
-  if ! deskflow_sync_tls_trust "$is_anchor" "$user_home" "$tls_dir" "${anchor_host:-desktop}" "${anchor_id:-${anchor_host:-desktop}}" "$h_port"; then
+  if ! deskflow_sync_tls_trust "$is_anchor" "$user_home" "$tls_dir" "${anchor_host:-desktop}" "${anchor_id:-${anchor_host:-desktop}}"; then
     knot_log_warn "Deskflow TLS trust verification/repair incomplete; refused to blindly pin an unverified local certificate."
   fi
 
@@ -1106,34 +1000,7 @@ doctor_repair_local() {
     fi
   fi
 
-  # 9. Ensure Knot Tuplespace Agent is active
-  local agent_svc="$KNOT_ROOT/systemd/knot-agent.service"
-  local user_unit_dir="${HOME}/.config/systemd/user"
-  local bin_dir="${HOME}/.local/bin"
-  if [ -f "$agent_svc" ] && command -v systemctl >/dev/null; then
-    mkdir -p "$bin_dir"
-    ln -sf "$KNOT_ROOT/bin/knot-agent" "$bin_dir/knot-agent"
-    chmod +x "$KNOT_ROOT/bin/knot-agent"
-    mkdir -p "$user_unit_dir"
-    ln -sf "$agent_svc" "$user_unit_dir/knot-agent.service"
-    local r_out=""
-    if ! r_out="$(systemctl --user daemon-reload 2>&1)"; then
-      knot_log_warn "Notice: daemon-reload failed: $r_out"
-    fi
-    local a_probe=""
-    if a_probe="$(systemctl --user is-active knot-agent.service 2>&1)"; then
-      if [ "$a_probe" != "active" ]; then
-        local a_start=""
-        if a_start="$(systemctl --user enable --now knot-agent.service 2>&1)"; then
-          knot_log_ok "Knot Tuplespace Agent service enabled and active."
-        else
-          knot_log_warn "Could not start knot-agent.service: $a_start"
-        fi
-      fi
-    fi
-  fi
-
-  # 10. Ensure ~/.ssh/config is up to date with active swarm aliases
+  # 9. Ensure ~/.ssh/config is up to date with active swarm aliases
   source "$KNOT_ROOT/core/modules/ssh.sh"
   ssh_sync_client_config
 
@@ -1356,27 +1223,10 @@ doctor_repair() {
       else
         knot_log_info "Initiating repair on Strand $id ($host)..."
         local s_rep=""
-        if s_rep="$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$id" "bash -c 'export PATH=\"\$HOME/.local/bin:\$PATH\"; knot repair local'" 2>&1)"; then
+        if s_rep="$(ssh -o BatchMode=yes -o ConnectTimeout=5 "$id" "bash -c 'export PATH=\"\$HOME/.local/bin:\$PATH\"; knot doctor --repair local'" 2>&1)"; then
           knot_log_ok "Strand $id repair completed."
         else
           knot_log_warn "Notice: Strand $id could not be contacted directly via SSH: $s_rep"
-          knot_log_info "Submitting autonomous self-healing task to Knot Hub for $id..."
-          python3 -c '
-import urllib.request, json, ssl, sys
-ctx = ssl.create_default_context()
-ctx.check_hostname = False
-ctx.verify_mode = ssl.CERT_NONE
-data = json.dumps({
-    "prompt": "bash -c '\''export PATH=\"$HOME/.local/bin:$PATH\"; knot repair local'\''",
-    "target": "'"$id"'",
-    "priority": "system_maintenance"
-}).encode()
-req = urllib.request.Request("https://'"${anchor_host:-127.0.0.1}"':4242/tasks/post", data=data, headers={"Content-Type": "application/json"})
-try:
-    urllib.request.urlopen(req, context=ctx, timeout=3)
-except Exception as e:
-    sys.stderr.write(f"Notice: Failed to post self-healing task to Hub: {e}\n")
-'
         fi
       fi
     done

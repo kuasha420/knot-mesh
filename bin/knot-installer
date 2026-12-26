@@ -45,9 +45,9 @@ ${C_BOLD}USAGE:${C_RESET}
     knot-installer <command> [arguments...]
 
 ${C_BOLD}COMMANDS:${C_RESET}
-    ${C_GREEN}init${C_RESET}      Initialize this workstation as a Knot Mesh Anchor (Hub & KVM Server)
-    ${C_GREEN}invite${C_RESET}    Generate a pairing token and coordinate Strand enrollment rendezvous
-    ${C_GREEN}join${C_RESET}      Enroll this machine as a Strand in an existing Knot Mesh swarm
+    ${C_GREEN}init${C_RESET}      Initialize this workstation as a Knot Mesh Anchor (SSH & KVM Server)
+    ${C_GREEN}invite${C_RESET}    Print pure-SSH onboarding command to enroll a Strand device
+    ${C_GREEN}join${C_RESET}      Enroll this machine as a Strand in an existing Knot Mesh swarm over SSH
     ${C_GREEN}doctor${C_RESET}    Run comprehensive health and diagnostic checks across the mesh
     ${C_GREEN}update${C_RESET}    Update Knot Mesh binaries and modules from release or Anchor
     ${C_GREEN}uninstall${C_RESET} Cleanly stop services, unbind mesh symlinks, and remove state
@@ -63,14 +63,13 @@ USAGE_EOF
 cmd_init() {
   local swarm_name="default"
   local swarm_id=""
-  local hub_port="4242"
   local anchor_id="desktop"
   local is_headless=0
   local gateway_mac=""
   local ssid=""
   local subnet=""
   local skip_firewall=0
-  local skip_antigravity=0
+  local skip_skills=0
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -80,10 +79,6 @@ cmd_init() {
         ;;
       --id)
         swarm_id="$2"
-        shift 2
-        ;;
-      --port)
-        hub_port="$2"
         shift 2
         ;;
       --anchor-id)
@@ -110,8 +105,8 @@ cmd_init() {
         skip_firewall=1
         shift
         ;;
-      --skip-antigravity)
-        skip_antigravity=1
+      --skip-skills)
+        skip_skills=1
         shift
         ;;
       -h|--help)
@@ -123,14 +118,13 @@ Initialize this workstation as an Anchor for a new Knot Mesh swarm.
 ${C_BOLD}Options:${C_RESET}
     --name <name>        Human-readable swarm name (default: "default")
     --id <id>            Normalized swarm profile ID (defaults to slug of name)
-    --port <port>        Hub TLS listener port (default: 4242)
     --anchor-id <id>     Node ID for this Anchor workstation (default: "desktop")
     --gateway-mac <mac>  Default gateway MAC to fence this swarm (defaults to active gateway)
     --ssid <ssid>        Wi-Fi network SSID to fence this swarm (defaults to active SSID)
     --subnet <cidr>      Network subnet CIDR for PAM/sudo trust (defaults to active subnet)
     --headless           Configure Anchor as a headless compute node without display
     --skip-firewall      Skip automated UFW / firewalld port configuration
-    --skip-antigravity   Skip automated Antigravity MCP and skills onboarding
+    --skip-skills        Skip symlinking Knot runtime skills into ~/.gemini/config/skills
 INIT_HELP
         exit 0
         ;;
@@ -154,14 +148,12 @@ INIT_HELP
   local home
   home="$(knot_detect_user_home)"
 
-  # 1. Setup persistent Anchor TLS Certificate Authority
-  echo -e "${C_CYAN}[•] Generating persistent Anchor TLS Certificate Authority...${C_RESET}"
-  local tls_py="$KNOT_ROOT/core/hub/tls.py"
-  local tls_info
-  tls_info="$(python3 "$tls_py")"
-  echo "$tls_info" | while IFS= read -r line; do
-    echo -e "    ${C_DIM}$line${C_RESET}"
-  done
+  # 1. Ensure Anchor SSH keypair exists
+  if [ -f "$KNOT_ROOT/core/modules/ssh.sh" ]; then
+    # shellcheck source=../core/modules/ssh.sh
+    source "$KNOT_ROOT/core/modules/ssh.sh"
+    ssh_ensure_local_key
+  fi
 
   # 2. Extract Display Specs via display.sh
   local display_json="{}"
@@ -208,7 +200,6 @@ SWARM_ID="${swarm_id}"
 SWARM_NAME="${swarm_name}"
 ANCHOR_ID="${anchor_id}"
 ANCHOR_HOST="${host}"
-HUB_PORT=${hub_port}
 GATEWAY_MACS="${gateway_mac}"
 SSID="${ssid}"
 SUBNET="${subnet}"
@@ -224,7 +215,6 @@ SWARM_ID="${swarm_id}"
 SWARM_NAME="${swarm_name}"
 ANCHOR_ID="${anchor_id}"
 ANCHOR_HOST="${host}"
-HUB_PORT=${hub_port}
 GATEWAY_MACS="${gateway_mac}"
 SSID="${ssid}"
 SUBNET="${subnet}"
@@ -233,22 +223,27 @@ ALLOW_DESKFLOW_KVM="true"
 USER_SWARM_CONF
 
   # 4. Generate Anchor node manifest
-  local lan_ip
+  local lan_ip ssh_port pubkey=""
   lan_ip="$(knot_detect_lan_ip)"
+  ssh_port="$(knot_detect_sshd_port)"
+  if [ -r "$home/.ssh/id_ed25519.pub" ]; then
+    pubkey="$(tr -d '\n' < "$home/.ssh/id_ed25519.pub")"
+  fi
   cat << NODE_EOF > "$user_swarm_dir/nodes/${anchor_id}.json"
 {
   "id": "${anchor_id}",
   "hostname": "${host}",
-  "user": "${USER:-knot}",
+  "user": "${user}",
   "role": "anchor",
   "ip_hint": "${lan_ip}",
-  "port": $(knot_detect_sshd_port),
+  "port": ${ssh_port},
   "arch": "$(uname -m)",
   "os": "Arch Linux / KDE Plasma 6 Wayland",
   "aliases": ["anchor"],
+  "pubkey": "${pubkey}",
   "display": ${display_json},
   "network": {
-    "ssh_port": $(knot_detect_sshd_port)
+    "ssh_port": ${ssh_port}
   }
 }
 NODE_EOF
@@ -282,13 +277,14 @@ TOPO_EOF
   local user_unit_dir="${HOME}/.config/systemd/user"
   mkdir -p "$user_bin" "$user_unit_dir"
 
-  for b in knot knot-installer knot-autounlock knot-agent knot-hub knot-stripd knot-vmon-keepalive; do
+  for b in knot knot-installer knot-autounlock knot-stripd knot-vmon-keepalive knot-vmon-patch-krdp; do
     if [ -f "$KNOT_ROOT/bin/$b" ]; then
+      chmod +x "$KNOT_ROOT/bin/$b"
       ln -sf "$KNOT_ROOT/bin/$b" "$user_bin/$b"
     fi
   done
 
-  for svc in knot-hub.service knot-agent.service knot-stripd.service knot-guard.service knot-kdeconnect-reconcile.service knot-kdeconnect-reconcile.timer; do
+  for svc in knot-deskflow.service knot-stripd.service knot-guard.service knot-kdeconnect-reconcile.service knot-kdeconnect-reconcile.timer knot-autologin-reconcile.service knot-autologin-reconcile.timer; do
     if [ -f "$KNOT_ROOT/systemd/$svc" ]; then
       ln -sf "$KNOT_ROOT/systemd/$svc" "$user_unit_dir/$svc"
     fi
@@ -326,17 +322,8 @@ TOPO_EOF
     fi
   fi
 
-  # 10. Configure Antigravity MCP, skills, and agent onboarding
-  if [ "$skip_antigravity" -eq 0 ]; then
-    echo -e "  ${C_CYAN}[•] Synchronizing Knot Antigravity skills and MCP gateway...${C_RESET}"
-    if [ -f "$KNOT_ROOT/core/mcp/sync.py" ]; then
-      local mcp_out=""
-      if mcp_out="$(python3 "$KNOT_ROOT/core/mcp/sync.py" 2>&1)"; then
-        echo -e "  ${C_GREEN}[✓] Knot MCP gateway synchronized.${C_RESET}"
-      else
-        echo -e "  ${C_YELLOW}[!] Notice: Could not sync Knot MCP gateway: ${mcp_out}${C_RESET}"
-      fi
-    fi
+  # 10. Deploy Knot runtime skills symlinks
+  if [ "$skip_skills" -eq 0 ]; then
     local gemini_skills="${home}/.gemini/config/skills"
     mkdir -p "$gemini_skills"
     if [ -d "$KNOT_ROOT/runtime/skills" ]; then
@@ -346,16 +333,7 @@ TOPO_EOF
         s_name="$(basename "$s")"
         ln -sfn "$s" "$gemini_skills/$s_name"
       done
-      echo -e "  ${C_GREEN}[✓] Knot Swarm skills deployed to ${gemini_skills}.${C_RESET}"
-    fi
-    if [ -f "$KNOT_ROOT/core/modules/antigravity.sh" ]; then
-      source "$KNOT_ROOT/core/modules/antigravity.sh"
-      local agy_err=""
-      if agy_err="$(antigravity_onboard 2>&1)"; then
-        echo -e "  ${C_GREEN}[✓] Antigravity onboarding complete.${C_RESET}"
-      else
-        echo -e "  ${C_YELLOW}[!] Notice: Antigravity onboarding: ${agy_err}${C_RESET}"
-      fi
+      echo -e "  ${C_GREEN}[✓] Knot Mesh skills deployed to ${gemini_skills}.${C_RESET}"
     fi
   fi
 
@@ -365,41 +343,35 @@ TOPO_EOF
   echo -e "${C_GREEN}${C_BOLD}======================================================================${C_RESET}"
   echo -e "  ${C_BOLD}Swarm Name:${C_RESET}     ${swarm_name} (${swarm_id})"
   echo -e "  ${C_BOLD}Anchor Node:${C_RESET}    ${anchor_id} (${host})"
-  echo -e "  ${C_BOLD}Hub TLS Port:${C_RESET}   ${hub_port}"
+  echo -e "  ${C_BOLD}SSH Port:${C_RESET}       ${ssh_port}"
   echo -e "  ${C_BOLD}Profile Path:${C_RESET}   $user_swarm_dir/swarm.conf"
   echo -e "\n${C_CYAN}Next Step:${C_RESET}"
-  echo -e "  Run '${C_BOLD}knot-installer invite${C_RESET}' on this machine to pair laptops and handhelds.\n"
+  echo -e "  Run '${C_BOLD}knot-installer invite${C_RESET}' on this machine to print SSH join instructions for Strands.\n"
 }
 
 cmd_invite() {
-  local ttl=300
-  local port=4242
-  local host="127.0.0.1"
+  local ssh_port=""
+  local swarm_id=""
 
   while [ $# -gt 0 ]; do
     case "$1" in
-      --ttl)
-        ttl="$2"
-        shift 2
-        ;;
       --port)
-        port="$2"
+        ssh_port="$2"
         shift 2
         ;;
-      --host)
-        host="$2"
+      --swarm)
+        swarm_id="$2"
         shift 2
         ;;
       -h|--help)
         cat << INVITE_HELP
 ${C_BOLD}Usage:${C_RESET} knot-installer invite [OPTIONS]
 
-Generate a secure pairing token and enter rendezvous mode to onboard a Strand.
+Display pure-SSH onboarding instructions to join a Strand device to this Anchor.
 
 ${C_BOLD}Options:${C_RESET}
-    --ttl <seconds>      Pairing token validity duration (default: 300)
-    --port <port>        Anchor Hub TLS port (default: 4242)
-    --host <host>        Anchor Hub address (default: 127.0.0.1)
+    --port <port>        Anchor SSH port (defaults to detected sshd port)
+    --swarm <id>         Swarm ID to advertise (defaults to active swarm)
 INVITE_HELP
         exit 0
         ;;
@@ -410,63 +382,27 @@ INVITE_HELP
     esac
   done
 
-  echo -e "\n${C_CYAN}[•] Requesting enrollment invitation from Knot Hub (https://${host}:${port})...${C_RESET}"
-
-  # Find external routable IP for user display and invite session
-  local anchor_ip="127.0.0.1"
-  if command -v ip >/dev/null; then
-    local route_out=""
-    if route_out="$(ip route get 1.1.1.1 2>&1)"; then
-      local parsed_ip
-      parsed_ip="$(echo "$route_out" | awk '{print $7; exit}')"
-      if [ -n "$parsed_ip" ]; then
-        anchor_ip="$parsed_ip"
-      fi
-    fi
+  if [ -z "$ssh_port" ]; then
+    ssh_port="$(knot_detect_sshd_port)"
   fi
+  if [ -z "$swarm_id" ]; then
+    swarm_id="$(knot_get_active_swarm)"
+  fi
+  local user anchor_ip
+  user="$(knot_detect_user)"
+  anchor_ip="$(knot_detect_lan_ip)"
 
-  local invite_payload
-  invite_payload="$(python3 -c '
-import urllib.request, urllib.error, ssl, json, sys
-
-ctx = ssl.create_default_context()
-ctx.check_hostname = False
-ctx.verify_mode = ssl.CERT_NONE
-
-req = urllib.request.Request(
-    "https://'"${host}:${port}"'/swarm/enroll/invite",
-    data=json.dumps({"expires_in": '"$ttl"', "anchor_ip": "'"${anchor_ip}"'"}).encode("utf-8"),
-    headers={"Content-Type": "application/json"}
-)
-try:
-    with urllib.request.urlopen(req, context=ctx, timeout=10) as resp:
-        print(resp.read().decode("utf-8"))
-except (urllib.error.URLError, OSError, ValueError) as e:
-    sys.stderr.write(f"Failed contacting Knot Hub: {e}\n")
-    sys.exit(1)
-')"
-
-  local pin token fp_short
-  pin="$(echo "$invite_payload" | python3 -c 'import json, sys; print(json.load(sys.stdin)["pin"])')"
-  token="$(echo "$invite_payload" | python3 -c 'import json, sys; print(json.load(sys.stdin)["token"])')"
-  fp_short="$(echo "$invite_payload" | python3 -c 'import json, sys; print(json.load(sys.stdin)["fingerprint_short"])')"
+  local join_cmd="knot-installer join ${user}@${anchor_ip} --port ${ssh_port} --swarm ${swarm_id}"
 
   echo -e "\n${C_GREEN}${C_BOLD}======================================================================${C_RESET}"
-  echo -e "${C_GREEN}${C_BOLD}              KNOT MESH — STRAND ENROLLMENT INVITATION                 ${C_RESET}"
+  echo -e "${C_GREEN}${C_BOLD}            KNOT MESH — PURE-SSH STRAND ONBOARDING                    ${C_RESET}"
   echo -e "${C_GREEN}${C_BOLD}======================================================================${C_RESET}"
-  echo -e "  ${C_BOLD}Pairing PIN:${C_RESET}    ${C_YELLOW}${pin}${C_RESET}"
-  echo -e "  ${C_BOLD}Join Token:${C_RESET}     ${C_CYAN}${token}${C_RESET}"
-  echo -e "  ${C_BOLD}Expires In:${C_RESET}     ${ttl} seconds"
-  echo -e "\n  ${C_BOLD}🪄 Magic Zero-Setup Onboarding (copy & paste in terminal on Strand):${C_RESET}"
-  echo -e "    ${C_GREEN}${C_BOLD}curl -kfsSL https://${anchor_ip}:${port}/join/${token} | bash${C_RESET}"
-  echo -e "\n  ${C_BOLD}🌐 Web Onboarding Page:${C_RESET}"
-  echo -e "    ${C_CYAN}https://${anchor_ip}:${port}/join/${token}${C_RESET}"
-  echo -e "\n  ${C_DIM}Or if Knot is already installed:${C_RESET}"
-  echo -e "    ${C_DIM}knot-installer join ${anchor_ip}:${port} ${token}${C_RESET}"
+  echo -e "  ${C_BOLD}Active Swarm:${C_RESET}   ${swarm_id}"
+  echo -e "  ${C_BOLD}Anchor SSH:${C_RESET}     ${user}@${anchor_ip}:${ssh_port}"
+  echo -e "\n  ${C_BOLD}Run on the Strand device:${C_RESET}"
+  echo -e "    ${C_GREEN}${C_BOLD}${join_cmd}${C_RESET}"
   echo -e "${C_GREEN}${C_BOLD}======================================================================${C_RESET}"
 
-  # Pre-populate clipboard with join command and broadcast across mesh
-  local join_cmd="curl -kfsSL https://${anchor_ip}:${port}/join/${token} | bash"
   if [ -f "$KNOT_ROOT/core/modules/kdeconnect.sh" ]; then
     # shellcheck source=../core/modules/kdeconnect.sh
     source "$KNOT_ROOT/core/modules/kdeconnect.sh"
@@ -478,157 +414,22 @@ except (urllib.error.URLError, OSError, ValueError) as e:
       sync_err="$(kdeconnect_sync_clipboard --all 2>&1)" || sync_rc=$?
     fi
   fi
-
-  echo -e "${C_CYAN}Waiting for Strand rendezvous connection (timeout: ${ttl}s)...${C_RESET}"
-
-  # Rendezvous wait call
-  local rendezvous_res
-  if ! rendezvous_res="$(python3 -c '
-import urllib.request, urllib.error, ssl, json, sys
-
-ctx = ssl.create_default_context()
-ctx.check_hostname = False
-ctx.verify_mode = ssl.CERT_NONE
-
-req = urllib.request.Request(
-    "https://'"${host}:${port}"'/swarm/enroll/rendezvous/wait",
-    data=json.dumps({"pin": "'"$pin"'", "timeout": '"$ttl"'.0}).encode("utf-8"),
-    headers={"Content-Type": "application/json"}
-)
-try:
-    with urllib.request.urlopen(req, context=ctx, timeout='"$((ttl + 5))"') as resp:
-        print(resp.read().decode("utf-8"))
-except (urllib.error.URLError, OSError, ValueError) as e:
-    sys.stderr.write(f"Rendezvous error: {e}\n")
-    sys.exit(1)
-')"; then
-    echo -e "${C_RED}[✗] Strand rendezvous timed out or failed.${C_RESET}"
-    exit 1
-  fi
-
-  local status
-  status="$(echo "$rendezvous_res" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("status", "error"))')"
-  if [ "$status" != "connected" ]; then
-    echo -e "${C_RED}[✗] Rendezvous failed: status is '$status'${C_RESET}"
-    exit 1
-  fi
-
-  local strand_id strand_host
-  strand_id="$(echo "$rendezvous_res" | python3 -c 'import json, sys; print(json.load(sys.stdin)["strand"].get("id", "strand"))')"
-  strand_host="$(echo "$rendezvous_res" | python3 -c 'import json, sys; print(json.load(sys.stdin)["strand"].get("hostname", "unknown"))')"
-
-  echo -e "\n${C_GREEN}[✓] Strand connected: ${C_BOLD}${strand_id}${C_RESET} (${strand_host})"
-
-  # Interactive placement prompt
-  local placement="left"
-  if [ -t 0 ]; then
-    echo -e "\n${C_BOLD}Where is '${strand_id}' positioned relative to this Anchor?${C_RESET}"
-    echo "  [1] Left (default)"
-    echo "  [2] Right"
-    echo "  [3] Above / Up"
-    echo "  [4] Below / Down"
-    echo "  [5] Headless (No KVM screen)"
-    read -r -p "Select placement [1-5 or Left/Right/Above/Below/Headless] (1): " p_input
-    case "${p_input,,}" in
-      2|right|r) placement="right" ;;
-      3|above|up|a|u) placement="above" ;;
-      4|below|down|b|d) placement="below" ;;
-      5|headless|h) placement="headless" ;;
-      *) placement="left" ;;
-    esac
-  else
-    echo -e "${C_CYAN}[•] Non-interactive session: defaulting placement to 'left'.${C_RESET}"
-  fi
-
-  echo -e "${C_CYAN}[•] Approving enrollment with placement: ${C_BOLD}${placement}${C_RESET}..."
-
-  python3 -c '
-import urllib.request, urllib.error, ssl, json, sys
-
-ctx = ssl.create_default_context()
-ctx.check_hostname = False
-ctx.verify_mode = ssl.CERT_NONE
-
-req = urllib.request.Request(
-    "https://'"${host}:${port}"'/swarm/enroll/approve",
-    data=json.dumps({"pin": "'"$pin"'", "placement": "'"$placement"'"}).encode("utf-8"),
-    headers={"Content-Type": "application/json"}
-)
-try:
-    with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
-        res = json.load(resp)
-        print(f"Approval successful: {res}")
-except (urllib.error.URLError, OSError, ValueError) as e:
-    sys.stderr.write(f"Approval failed: {e}\n")
-    sys.exit(1)
-'
-
-  echo -e "${C_GREEN}${C_BOLD}[✓] Strand '${strand_id}' successfully enrolled in the swarm!${C_RESET}\n"
 }
 
 cmd_join() {
-  local endpoint=""
-  local token=""
+  local anchor_ssh=""
+  local ssh_port="22"
+  local swarm_id=""
   local node_id=""
   local role="strand"
-  local width=""
-  local height=""
-  local scale=""
-
-  local clipboard_token=0
-
-  # Check if endpoint provided and token can be retrieved from clipboard
-  if [ $# -eq 1 ]; then
-    endpoint="$1"
-    shift
-    clipboard_token=1
-  elif [ $# -ge 2 ]; then
-    endpoint="$1"
-    token="$2"
-    shift 2
-  fi
-
-  if [ $clipboard_token -eq 1 ] && [ -z "$token" ]; then
-    if [ -f "$KNOT_ROOT/core/modules/kdeconnect.sh" ]; then
-      # shellcheck source=../core/modules/kdeconnect.sh
-      source "$KNOT_ROOT/core/modules/kdeconnect.sh"
-      local clip_content="" clip_rc=0
-      clip_content="$(kdeconnect_get_clipboard 2>&1)" || clip_rc=$?
-      if [ $clip_rc -eq 0 ] && [ -n "$clip_content" ]; then
-        if [[ "$clip_content" =~ ([0-9]{6}\.[a-f0-9]+) ]]; then
-          token="${BASH_REMATCH[1]}"
-          echo -e "${C_CYAN}[•] Auto-detected pairing token from clipboard: ${C_BOLD}${token}${C_RESET}"
-        fi
-      fi
-    fi
-  fi
-
-  if [ -z "$endpoint" ] || [ -z "$token" ]; then
-    cat << JOIN_HELP
-${C_BOLD}Usage:${C_RESET} knot-installer join <anchor_endpoint> [<token>] [OPTIONS]
-
-Enroll this device into a Knot Mesh swarm. If <token> is omitted, attempts to auto-detect token from clipboard.
-
-${C_BOLD}Arguments:${C_RESET}
-    <anchor_endpoint>    Anchor IP or hostname[:port] (e.g. 192.168.1.50:4242)
-    <token>              Pairing token in format <PIN>.<FINGERPRINT> (optional if in clipboard)
-
-${C_BOLD}Options:${C_RESET}
-    --id <id>            Custom node ID (defaults to local hostname)
-    --role <role>        Node role: strand or headless (default: strand)
-    --width <pixels>     Override screen width
-    --height <pixels>    Override screen height
-    --scale <factor>     Override display scale factor (e.g. 1.25)
-    --auto               Non-interactive automated enrollment mode
-    --skip-firewall      Skip automated UFW / firewalld port configuration
-    --skip-antigravity   Skip automated Antigravity MCP and skills onboarding
-JOIN_HELP
-    exit 1
-  fi
-
-  local auto_mode=0
   local skip_firewall=0
-  local skip_antigravity=0
+  local skip_skills=0
+
+  if [ $# -ge 1 ] && [[ "$1" != -* ]]; then
+    anchor_ssh="$1"
+    shift
+  fi
+
   while [ $# -gt 0 ]; do
     case "$1" in
       --id)
@@ -639,29 +440,40 @@ JOIN_HELP
         role="$2"
         shift 2
         ;;
-      --width)
-        width="$2"
+      --port)
+        ssh_port="$2"
         shift 2
         ;;
-      --height)
-        height="$2"
+      --swarm)
+        swarm_id="$2"
         shift 2
-        ;;
-      --scale)
-        scale="$2"
-        shift 2
-        ;;
-      --auto)
-        auto_mode=1
-        shift
         ;;
       --skip-firewall)
         skip_firewall=1
         shift
         ;;
-      --skip-antigravity)
-        skip_antigravity=1
+      --skip-skills)
+        skip_skills=1
         shift
+        ;;
+      -h|--help)
+        cat << JOIN_HELP
+${C_BOLD}Usage:${C_RESET} knot-installer join <user@anchor_host> [OPTIONS]
+
+Enroll this device as a Strand in an existing Knot Mesh swarm over pure SSH.
+
+${C_BOLD}Arguments:${C_RESET}
+    <user@anchor_host>   Anchor SSH target (e.g. alice@192.168.1.50 or desktop)
+
+${C_BOLD}Options:${C_RESET}
+    --id <id>            Custom node ID (defaults to local hostname)
+    --role <role>        Node role: strand or headless (default: strand)
+    --port <port>        Anchor SSH port (default: 22)
+    --swarm <id>         Target swarm ID (auto-detected from Anchor if omitted)
+    --skip-firewall      Skip automated UFW / firewalld port configuration
+    --skip-skills        Skip symlinking Knot runtime skills into ~/.gemini/config/skills
+JOIN_HELP
+        exit 0
         ;;
       *)
         echo -e "${C_RED}Error:${C_RESET} Unknown option '$1'" >&2
@@ -670,21 +482,107 @@ JOIN_HELP
     esac
   done
 
-  echo -e "\n${C_CYAN}[•] Enrolling node into Knot Mesh at ${endpoint}...${C_RESET}"
-  local enroll_py="$KNOT_ROOT/core/installer/enroll.py"
+  if [ -z "$anchor_ssh" ]; then
+    echo -e "${C_RED}Error:${C_RESET} Missing required <user@anchor_host> argument." >&2
+    echo "Run 'knot-installer join --help' for usage." >&2
+    exit 1
+  fi
 
-  local cmd=(python3 "$enroll_py" --anchor "$endpoint" --token "$token" --role "$role")
-  if [ -n "$node_id" ]; then cmd+=(--id "$node_id"); fi
-  if [ -n "$width" ]; then cmd+=(--width "$width"); fi
-  if [ -n "$height" ]; then cmd+=(--height "$height"); fi
-  if [ -n "$scale" ]; then cmd+=(--scale "$scale"); fi
+  local host home user local_ssh_port lan_ip
+  host="$(knot_detect_hostname)"
+  home="$(knot_detect_user_home)"
+  user="$(knot_detect_user)"
+  local_ssh_port="$(knot_detect_sshd_port)"
+  lan_ip="$(knot_detect_lan_ip)"
+  [ -z "$node_id" ] && node_id="$host"
 
-  "${cmd[@]}"
+  echo -e "\n${C_CYAN}[•] Enrolling Strand '${node_id}' into Knot Mesh via SSH (${anchor_ssh}:${ssh_port})...${C_RESET}"
+
+  # 1. Ensure local ed25519 SSH keypair exists
+  if [ -f "$KNOT_ROOT/core/modules/ssh.sh" ]; then
+    # shellcheck source=../core/modules/ssh.sh
+    source "$KNOT_ROOT/core/modules/ssh.sh"
+    ssh_ensure_local_key
+  fi
+
+  local pubkey=""
+  if [ -r "$home/.ssh/id_ed25519.pub" ]; then
+    pubkey="$(tr -d '\n' < "$home/.ssh/id_ed25519.pub")"
+  fi
+
+  # 2. Verify or establish SSH key trust with Anchor
+  local ssh_probe=""
+  if ! ssh_probe="$(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -p "$ssh_port" "$anchor_ssh" "echo ok" 2>&1)"; then
+    if command -v ssh-copy-id >/dev/null; then
+      echo -e "${C_CYAN}[•] Installing local SSH public key on Anchor (${anchor_ssh})...${C_RESET}"
+      ssh-copy-id -i "$home/.ssh/id_ed25519.pub" -p "$ssh_port" "$anchor_ssh"
+    else
+      echo -e "${C_RED}[✗] Cannot reach Anchor via key-based SSH and ssh-copy-id is unavailable: ${ssh_probe}${C_RESET}" >&2
+      exit 1
+    fi
+  fi
+
+  # 3. Discover active swarm ID on Anchor if not specified
+  if [ -z "$swarm_id" ]; then
+    swarm_id="$(ssh -o BatchMode=yes -o ConnectTimeout=5 -p "$ssh_port" "$anchor_ssh" '
+      if [ -r /run/knot/active_swarm ]; then
+        tr -d "[:space:]" < /run/knot/active_swarm
+      elif [ -r "$HOME/.local/state/knot/active_swarm" ]; then
+        tr -d "[:space:]" < "$HOME/.local/state/knot/active_swarm"
+      else
+        echo "default"
+      fi
+    ')"
+  fi
+  [ -z "$swarm_id" ] && swarm_id="default"
+
+  # 4. Probe local display configuration
+  local display_json="{}"
+  if [ "$role" = "headless" ]; then
+    display_json="null"
+  elif [ -x "$KNOT_ROOT/core/installer/display.sh" ]; then
+    local d_out=""
+    if d_out="$("$KNOT_ROOT/core/installer/display.sh" --json 2>&1)"; then
+      display_json="$d_out"
+    fi
+  fi
+
+  # 5. Register Strand manifest on Anchor over SSH
+  local tmp_manifest
+  tmp_manifest="$(mktemp)"
+  cat << NODE_EOF > "$tmp_manifest"
+{
+  "id": "${node_id}",
+  "hostname": "${host}",
+  "user": "${user}",
+  "role": "${role}",
+  "ip_hint": "${lan_ip}",
+  "port": ${local_ssh_port},
+  "arch": "$(uname -m)",
+  "os": "Arch Linux / KDE Plasma 6 Wayland",
+  "pubkey": "${pubkey}",
+  "display": ${display_json},
+  "network": {
+    "ssh_port": ${local_ssh_port}
+  }
+}
+NODE_EOF
+
+  ssh -o BatchMode=yes -o ConnectTimeout=5 -p "$ssh_port" "$anchor_ssh" \
+    "mkdir -p \"\$HOME/.config/knot/swarms/${swarm_id}/nodes\" && cat > \"\$HOME/.config/knot/swarms/${swarm_id}/nodes/${node_id}.json\"" < "$tmp_manifest"
+  rm -f "$tmp_manifest"
+
+  # 6. Pull swarm profile, topology, and manifests from Anchor over SSH
+  local local_swarm_dir="$home/.config/knot/swarms/${swarm_id}"
+  mkdir -p "$local_swarm_dir/nodes" "$home/.local/state/knot"
+  ssh -o BatchMode=yes -o ConnectTimeout=5 -p "$ssh_port" "$anchor_ssh" \
+    "tar -czf - -C \"\$HOME/.config/knot/swarms/${swarm_id}\" topology.json swarm.conf nodes" | tar -xzf - -C "$local_swarm_dir"
+  knot_set_active_swarm "$swarm_id"
 
   # Post-enrollment setup
   echo -e "${C_CYAN}[•] Finalizing local service configurations...${C_RESET}"
 
-  # 1. Ensure OpenSSH daemon is enabled and active for Anchor remote execution
+  # 7. Ensure OpenSSH daemon is enabled and active for Anchor remote execution
   if command -v systemctl >/dev/null; then
     local ssh_svc="sshd"
     local list_units=""
@@ -727,7 +625,7 @@ JOIN_HELP
     fi
   fi
 
-  # 2. Configure PAM dynamic sudo gate if supported by active swarm
+  # 8. Configure PAM dynamic sudo gate if supported by active swarm
   if [ -f "$KNOT_ROOT/core/modules/sudo.sh" ] && command -v sudo >/dev/null; then
     source "$KNOT_ROOT/core/modules/sudo.sh"
     local sudo_err=""
@@ -738,37 +636,27 @@ JOIN_HELP
     fi
   fi
 
-  # 3. Deploy Deskflow KVM client runner and user service
+  # 9. Sync SSH authorized_keys, client config, and Deskflow KVM client
+  if [ -f "$KNOT_ROOT/core/modules/ssh.sh" ]; then
+    ssh_sync_authorized_keys
+    ssh_sync_client_config
+  fi
   if [ -f "$KNOT_ROOT/core/modules/deskflow.sh" ]; then
     source "$KNOT_ROOT/core/modules/deskflow.sh"
     deskflow_configure
   fi
 
-  # 4. Deploy Knot local binaries and Tuplespace Worker Agent user service
+  # 10. Deploy Knot local binaries and user systemd units
   local user_bin="${HOME}/.local/bin"
   local user_unit_dir="${HOME}/.config/systemd/user"
   mkdir -p "$user_bin" "$user_unit_dir"
 
-  for b in knot knot-installer knot-autounlock knot-agent knot-stripd knot-vmon-keepalive; do
+  for b in knot knot-installer knot-autounlock knot-stripd knot-vmon-keepalive knot-vmon-patch-krdp; do
     if [ -f "$KNOT_ROOT/bin/$b" ]; then
+      chmod +x "$KNOT_ROOT/bin/$b"
       ln -sf "$KNOT_ROOT/bin/$b" "$user_bin/$b"
     fi
   done
-
-  local agent_svc="$KNOT_ROOT/systemd/knot-agent.service"
-  if [ -f "$agent_svc" ] && command -v systemctl >/dev/null; then
-    ln -sf "$agent_svc" "$user_unit_dir/knot-agent.service"
-    local r_out=""
-    if r_out="$(systemctl --user daemon-reload 2>&1)"; then
-      :
-    fi
-    local a_out=""
-    if a_out="$(systemctl --user enable --now knot-agent.service 2>&1)"; then
-      echo -e "  ${C_GREEN}[✓] Knot Tuplespace Agent service enabled and active.${C_RESET}"
-    else
-      echo -e "  ${C_YELLOW}[!] Notice: Could not start knot-agent.service: ${a_out}${C_RESET}"
-    fi
-  fi
 
   local guard_svc="$KNOT_ROOT/systemd/knot-guard.service"
   if [ -f "$guard_svc" ] && command -v systemctl >/dev/null; then
@@ -785,7 +673,7 @@ JOIN_HELP
     fi
   fi
 
-  # 5. Configure Firewall
+  # 11. Configure Firewall
   if [ "$skip_firewall" -eq 0 ] && [ -z "${KNOT_TEST_MODE:-}" ]; then
     if [ -f "$KNOT_ROOT/core/modules/firewall.sh" ]; then
       source "$KNOT_ROOT/core/modules/firewall.sh"
@@ -798,17 +686,8 @@ JOIN_HELP
     fi
   fi
 
-  # 6. Configure Antigravity MCP, skills, and agent onboarding
-  if [ "$skip_antigravity" -eq 0 ]; then
-    echo -e "  ${C_CYAN}[•] Synchronizing Knot Antigravity skills and MCP gateway...${C_RESET}"
-    if [ -f "$KNOT_ROOT/core/mcp/sync.py" ]; then
-      local mcp_out=""
-      if mcp_out="$(python3 "$KNOT_ROOT/core/mcp/sync.py" 2>&1)"; then
-        echo -e "  ${C_GREEN}[✓] Knot MCP gateway synchronized.${C_RESET}"
-      else
-        echo -e "  ${C_YELLOW}[!] Notice: Could not sync Knot MCP gateway: ${mcp_out}${C_RESET}"
-      fi
-    fi
+  # 12. Deploy Knot runtime skills symlinks
+  if [ "$skip_skills" -eq 0 ]; then
     local gemini_skills="${HOME}/.gemini/config/skills"
     mkdir -p "$gemini_skills"
     if [ -d "$KNOT_ROOT/runtime/skills" ]; then
@@ -818,16 +697,7 @@ JOIN_HELP
         s_name="$(basename "$s")"
         ln -sfn "$s" "$gemini_skills/$s_name"
       done
-      echo -e "  ${C_GREEN}[✓] Knot Swarm skills deployed to ${gemini_skills}.${C_RESET}"
-    fi
-    if [ -f "$KNOT_ROOT/core/modules/antigravity.sh" ]; then
-      source "$KNOT_ROOT/core/modules/antigravity.sh"
-      local agy_err=""
-      if agy_err="$(antigravity_onboard 2>&1)"; then
-        echo -e "  ${C_GREEN}[✓] Antigravity onboarding complete.${C_RESET}"
-      else
-        echo -e "  ${C_YELLOW}[!] Notice: Antigravity onboarding: ${agy_err}${C_RESET}"
-      fi
+      echo -e "  ${C_GREEN}[✓] Knot Mesh skills deployed to ${gemini_skills}.${C_RESET}"
     fi
   fi
 
@@ -903,7 +773,7 @@ cmd_uninstall() {
 
   echo -e "${C_CYAN}[•] Stopping Knot Mesh user services...${C_RESET}"
   if command -v systemctl >/dev/null; then
-    for unit in knot-deskflow knot-guard knot-hub knot-agent knot-autounlock knot-kdeconnect-reconcile; do
+    for unit in knot-deskflow knot-guard knot-stripd knot-autounlock knot-kdeconnect-reconcile knot-autologin-reconcile; do
       if systemctl --user is-active --quiet "${unit}.service"; then
         systemctl --user stop "${unit}.service"
         echo -e "    Stopped ${unit}.service"

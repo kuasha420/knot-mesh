@@ -404,7 +404,7 @@ except (OSError, ValueError):
       knot_log_info "Stopping and disabling remote Knot services on '$node_id'..."
       local teardown_cmd='
         if command -v systemctl >/dev/null; then
-          for s in knot-deskflow.service knot-hub.service knot-agent.service knot-kdeconnect-reconcile.service knot-guard.service knot-stripd.service; do
+          for s in knot-deskflow.service knot-kdeconnect-reconcile.service knot-guard.service knot-stripd.service; do
             s_rc=0
             systemctl --user stop "$s" 2>&1 || s_rc=$?
             systemctl --user disable "$s" 2>&1 || s_rc=$?
@@ -479,32 +479,13 @@ except (OSError, ValueError):
   knot_log_info "De-provisioning KDE Connect pairing and customDevices..."
   node_unpair_kdeconnect "$node_id" "$target_hostname" "$target_ip" "$user_home"
 
-  # 12b. Subsystems De-provisioning: Knot Hub SQLite Registry
-  local hub_db_path="${KNOT_HUB_DB:-$user_home/.config/knot/hub.db}"
-  if [ -f "$hub_db_path" ]; then
-    knot_log_info "Purging '$node_id' from Knot Hub SQLite registry ($hub_db_path)..."
-    python3 -c "
-import sqlite3, sys
-db_path, nid = sys.argv[1], sys.argv[2]
-try:
-    conn = sqlite3.connect(db_path, timeout=3.0)
-    conn.execute('DELETE FROM nodes WHERE id = ?', (nid,))
-    conn.commit()
-    conn.close()
-except sqlite3.Error as e:
-    sys.stderr.write(f'Notice: Hub DB purge skipped for {nid}: {e}\n')
-" "$hub_db_path" "$node_id"
+  # 12b. Sync agyis fleet manifest if present
+  if ! command -v swarm_sync_export_agyis_fleet >/dev/null && [ -f "$KNOT_ROOT/core/modules/swarm_sync.sh" ]; then
+    # shellcheck source=./swarm_sync.sh
+    source "$KNOT_ROOT/core/modules/swarm_sync.sh"
   fi
-  if command -v curl >/dev/null && command -v hub_resolve_url >/dev/null; then
-    local hub_url=""
-    if hub_url="$(hub_resolve_url)" && [ -n "$hub_url" ]; then
-      local hub_rm_out="" hub_rm_rc=0
-      hub_rm_out="$(knot_curl_hub -sS -f --connect-timeout 2 -X POST -H "Content-Type: application/json" \
-        -d "{\"node_id\":\"${node_id}\"}" "$hub_url/nodes/remove" 2>&1)" || hub_rm_rc=$?
-      if [ $hub_rm_rc -ne 0 ]; then
-        knot_log_warn "Notice: Hub /nodes/remove returned exit code $hub_rm_rc (Hub may be offline): $hub_rm_out"
-      fi
-    fi
+  if command -v swarm_sync_export_agyis_fleet >/dev/null; then
+    swarm_sync_export_agyis_fleet --if-exists --prune "$node_id"
   fi
 
   # 13. Cluster Synchronization
@@ -908,6 +889,15 @@ except (OSError, ValueError):
         knot_log_warn "Notice: Remote node ID update reported: $rem_out"
       fi
     fi
+  fi
+
+  # 14b. Sync agyis fleet manifest if present
+  if ! command -v swarm_sync_export_agyis_fleet >/dev/null && [ -f "$KNOT_ROOT/core/modules/swarm_sync.sh" ]; then
+    # shellcheck source=./swarm_sync.sh
+    source "$KNOT_ROOT/core/modules/swarm_sync.sh"
+  fi
+  if command -v swarm_sync_export_agyis_fleet >/dev/null; then
+    swarm_sync_export_agyis_fleet --if-exists --rename "$old_id" "$new_id"
   fi
 
   # 15. Cluster Synchronization

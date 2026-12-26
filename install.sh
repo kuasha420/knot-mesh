@@ -90,8 +90,6 @@ setup_symlinks() {
   local bin_names=(
     "knot"
     "knot-installer"
-    "knot-agent"
-    "knot-hub"
     "knot-autounlock"
     "knot-stripd"
     "knot-vmon-keepalive"
@@ -131,7 +129,7 @@ interactive_onboarding() {
   echo -e "${C_GREEN}${C_BOLD}                 KNOT MESH INSTALLED SUCCESSFULLY                     ${C_RESET}"
   echo -e "${C_GREEN}${C_BOLD}======================================================================${C_RESET}"
   echo -e "How would you like to configure this machine?"
-  echo -e "  ${C_BOLD}[1] Anchor Workstation${C_RESET}  (Hub, KVM server, central control plane)"
+  echo -e "  ${C_BOLD}[1] Anchor Workstation${C_RESET}  (SSH mesh controller, KVM server)"
   echo -e "  ${C_BOLD}[2] Strand Device${C_RESET}       (Laptop / handheld client to join a swarm)"
   echo -e "  ${C_BOLD}[3] Skip for now${C_RESET}        (I will configure manually later)"
   read -r -p "Select option [1-3] (3): " choice
@@ -141,17 +139,16 @@ interactive_onboarding() {
       "$BIN_DIR/knot-installer" init
       ;;
     2)
-      echo -e "\nEnter the Anchor endpoint and join token provided by the Anchor:"
-      read -r -p "Anchor Address (e.g. 192.168.1.50:4242): " ep
-      read -r -p "Join Token: " tok
-      if [ -n "$ep" ] && [ -n "$tok" ]; then
-        "$BIN_DIR/knot-installer" join "$ep" "$tok"
+      echo -e "\nEnter the Anchor SSH target (e.g. user@192.168.1.50):"
+      read -r -p "Anchor SSH Target: " ep
+      if [ -n "$ep" ]; then
+        "$BIN_DIR/knot-installer" join "$ep"
       fi
       ;;
     *)
       echo -e "\nYou can configure at any time by running:"
       echo -e "  ${C_BOLD}knot-installer init${C_RESET}  (on Anchor)"
-      echo -e "  ${C_BOLD}knot-installer join <endpoint> <token>${C_RESET}  (on Strand)\n"
+      echo -e "  ${C_BOLD}knot-installer join <user@anchor_host>${C_RESET}  (on Strand)\n"
       ;;
   esac
 }

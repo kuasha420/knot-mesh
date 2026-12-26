@@ -51,38 +51,6 @@ knot_detect_user_home() {
   fi
 }
 
-# Execute curl against Knot Hub with pinned CA verification when hub.crt exists.
-# Falls back to -k ONLY when KNOT_INSECURE_TLS=1 or no hub.crt is present (logging a stderr notice).
-knot_curl_hub() {
-  local hub_ca=""
-  if [ -n "${KNOT_HUB_CERT:-}" ] && [ -r "${KNOT_HUB_CERT}" ]; then
-    hub_ca="${KNOT_HUB_CERT}"
-  else
-    local user_home
-    user_home="$(knot_detect_user_home)"
-    if [ -r "$user_home/.config/knot/tls/hub.crt" ]; then
-      hub_ca="$user_home/.config/knot/tls/hub.crt"
-    elif [ -r "/etc/knot/tls/hub.crt" ]; then
-      hub_ca="/etc/knot/tls/hub.crt"
-    fi
-  fi
-
-  local allow_insecure=0
-  case "${KNOT_INSECURE_TLS:-${KNOT_SKIP_TLS_VERIFY:-}}" in
-    1|true|TRUE|yes|YES) allow_insecure=1 ;;
-  esac
-
-  if [ "$allow_insecure" -eq 1 ]; then
-    echo "Notice: [tls] Hub TLS verification disabled via KNOT_INSECURE_TLS" >&2
-    curl -k "$@"
-  elif [ -n "$hub_ca" ]; then
-    curl --cacert "$hub_ca" "$@"
-  else
-    echo "Notice: [tls] Hub CA cert not found (~/.config/knot/tls/hub.crt or /etc/knot/tls/hub.crt); falling back to unverified TLS" >&2
-    curl -k "$@"
-  fi
-}
-
 knot_detect_sshd_port() {
   local p=""
   if [ -f "/etc/ssh/sshd_config.d/10-knot-keyonly.conf" ]; then
@@ -577,7 +545,6 @@ knot_load_swarm_profile() {
     GATEWAY_MACS=""
     SSID=""
     SUBNET=""
-    HUB_PORT=4242
     ALLOW_NOPASSWD_SUDO="true"
     ALLOW_DESKFLOW_KVM="true"
     # shellcheck disable=SC1090

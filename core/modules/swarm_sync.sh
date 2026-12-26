@@ -313,8 +313,8 @@ swarm_sync_anchor_push() {
   # 9. Reload auxiliary daemons if currently active
   local reload_err=""
   if ! reload_err="$(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "$target" "
-    if systemctl --user is-active knot-agent.service 2>&1 | grep -q '^active'; then
-      systemctl --user try-restart knot-agent.service 2>&1
+    if systemctl --user is-active knot-stripd.service 2>&1 | grep -q '^active'; then
+      systemctl --user try-restart knot-stripd.service 2>&1
     fi
     if sudo -n systemctl is-active knot-guard.service 2>&1 | grep -q '^active'; then
       sudo -n systemctl try-restart knot-guard.service 2>&1
@@ -337,11 +337,9 @@ swarm_sync_strand_pull() {
 
   local anchor_id="desktop"
   local anchor_host="desktop"
-  local hub_port=4242
   if knot_load_swarm_profile "$active_swarm"; then
     anchor_id="${ANCHOR_ID:-desktop}"
     anchor_host="${ANCHOR_HOST:-desktop}"
-    hub_port="${HUB_PORT:-4242}"
   fi
 
   local target_swarm_dir="$user_home/.config/knot/swarms/${active_swarm}"
@@ -349,7 +347,7 @@ swarm_sync_strand_pull() {
 
   local pulled=0
 
-  # 1. Attempt to pull from Anchor via SSH / SCP / rsync
+  # 1. Attempt to pull from Anchor via SSH
   for candidate in "$anchor_id" "$anchor_host"; do
     [ -n "$candidate" ] || continue
     local check_out=""
@@ -386,73 +384,12 @@ swarm_sync_strand_pull() {
     fi
   done
 
-  # 2. Fallback to Anchor Hub HTTP API if SSH pull didn't succeed
-  if [ "$pulled" -eq 0 ]; then
-    knot_log_info "Attempting to pull topology from Anchor Hub (https://${anchor_host}:${hub_port})..."
-    local topo_out="$target_swarm_dir/topology.json"
-    local hub_err=""
-    if hub_err="$(knot_curl_hub -fsSL "https://${anchor_host}:${hub_port}/topology" -o "$topo_out" 2>&1)"; then
-      pulled=1
-      knot_log_ok "Successfully pulled latest topology from Anchor Hub."
-
-      local nodes_json=""
-      if nodes_json="$(knot_curl_hub -fsSL "https://${anchor_host}:${hub_port}/nodes")"; then
-        local extract_err=""
-        if ! extract_err="$(python3 -c '
-import json, sys, os, re
-try:
-    data = json.loads(sys.argv[1])
-    raw_nodes = data.get("nodes", data) if isinstance(data, dict) else data
-    nodes_map = {}
-    if isinstance(raw_nodes, list):
-        for item in raw_nodes:
-            if isinstance(item, dict) and item.get("id"):
-                nodes_map[str(item["id"])] = item
-    elif isinstance(raw_nodes, dict):
-        for k, v in raw_nodes.items():
-            if isinstance(v, dict):
-                nid = v.get("id") or str(k)
-                nodes_map[str(nid)] = v
-    nodes_dir = sys.argv[2]
-    os.makedirs(nodes_dir, exist_ok=True)
-    valid_files = set()
-    for nid, ndata in nodes_map.items():
-        if not re.match(r"^[a-zA-Z0-9_-]+$", nid):
-            continue
-        fname = f"{nid}.json"
-        valid_files.add(fname)
-        fpath = os.path.join(nodes_dir, fname)
-        with open(fpath, "w", encoding="utf-8") as f:
-            json.dump(ndata, f, indent=2)
-    if valid_files and os.path.isdir(nodes_dir):
-        for fname in os.listdir(nodes_dir):
-            if fname.endswith(".json") and fname not in valid_files:
-                fpath = os.path.join(nodes_dir, fname)
-                if os.path.isfile(fpath):
-                    try:
-                        os.remove(fpath)
-                    except OSError as e:
-                        sys.stderr.write(f"Notice: Failed to prune {fname}: {e}\n")
-except Exception as e:
-    sys.stderr.write(f"Notice: node extraction: {e}\n")
-    sys.exit(1)
-' "$nodes_json" "$target_swarm_dir/nodes" 2>&1)"; then
-          knot_log_warn "Notice: Hub node extraction failed: $extract_err"
-        fi
-      else
-        knot_log_warn "Notice: Hub nodes endpoint pull failed: $nodes_json"
-      fi
-    else
-      knot_log_warn "Notice: Anchor Hub pull failed: $hub_err"
-    fi
-  fi
-
-  # 3. If neither pull succeeded, check if cached local configuration exists
+  # 2. If SSH pull did not succeed, check if cached local configuration exists
   if [ "$pulled" -eq 0 ]; then
     if [ -f "$target_swarm_dir/topology.json" ] && [ -d "$target_swarm_dir/nodes" ]; then
-      knot_log_warn "Notice: Anchor unreachable; utilizing existing local swarm profile and topology."
+      knot_log_warn "Notice: Anchor unreachable over SSH; utilizing existing local swarm profile and topology."
     else
-      knot_log_err "Failed to synchronize swarm profile from Anchor ($anchor_host) and no local profile found."
+      knot_log_err "Failed to synchronize swarm profile from Anchor ($anchor_host) over SSH and no local profile found."
       return 1
     fi
   fi
@@ -475,8 +412,207 @@ except Exception as e:
   ssh_sync_client_config
   deskflow_configure
   kdeconnect_sync_mesh
+  swarm_sync_export_agyis_fleet --if-exists
 
   knot_log_ok "Strand mesh synchronization complete."
+  return 0
+}
+
+# ------------------------------------------------------------------------------
+# Ecosystem Bridge: Non-destructive export into ~/.config/agyis/fleet.json
+# ------------------------------------------------------------------------------
+swarm_sync_export_agyis_fleet() {
+  local if_exists=0
+  local prune_alias=""
+  local rename_old=""
+  local rename_new=""
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --if-exists)
+        if_exists=1
+        shift
+        ;;
+      --prune)
+        prune_alias="${2:-}"
+        shift 2
+        ;;
+      --rename)
+        rename_old="${2:-}"
+        rename_new="${3:-}"
+        shift 3
+        ;;
+      -h|--help)
+        echo "Usage: knot fleet-sync [--if-exists]"
+        echo "Export and merge active Knot swarm nodes into ~/.config/agyis/fleet.json."
+        return 0
+        ;;
+      *)
+        shift
+        ;;
+    esac
+  done
+
+  local user_home
+  user_home="$(knot_detect_user_home)"
+  local fleet_path="${AGYIS_FLEET_MANIFEST:-$user_home/.config/agyis/fleet.json}"
+
+  if [ "$if_exists" -eq 1 ] && [ ! -f "$fleet_path" ]; then
+    return 0
+  fi
+
+  local nodes_dir=""
+  if ! nodes_dir="$(knot_get_nodes_dir)"; then
+    if [ "$if_exists" -eq 1 ]; then
+      return 0
+    fi
+    knot_log_err "No active Knot swarm nodes directory found for fleet export."
+    return 1
+  fi
+
+  local active_swarm my_node_id my_host anchor_id=""
+  active_swarm="$(knot_get_active_swarm)"
+  my_node_id="$(knot_detect_node_id)"
+  my_host="$(knot_detect_hostname)"
+  if knot_load_swarm_profile "$active_swarm"; then
+    anchor_id="${ANCHOR_ID:-}"
+  fi
+
+  python3 - "$nodes_dir" "$fleet_path" "$anchor_id" "$my_node_id" "$my_host" "$prune_alias" "$rename_old" "$rename_new" << 'PY_FLEET_EOF'
+import datetime, glob, json, os, sys, tempfile
+
+nodes_dir, fleet_path, anchor_id, my_node_id, my_host, prune_alias, rename_old, rename_new = sys.argv[1:9]
+valid_roles = {"anchor", "compute", "handheld", "worker"}
+
+existing = {}
+if os.path.isfile(fleet_path):
+    with open(fleet_path, "r", encoding="utf-8") as f:
+        loaded = json.load(f)
+    if not isinstance(loaded, dict):
+        raise ValueError(f"Expected JSON object in {fleet_path}")
+    existing = loaded
+
+existing_nodes = {}
+preserved_order = []
+for entry in existing.get("nodes", []):
+    if isinstance(entry, dict) and entry.get("alias"):
+        a = str(entry["alias"])
+        existing_nodes[a] = dict(entry)
+        preserved_order.append(a)
+
+if rename_old and rename_new and rename_old in existing_nodes and rename_new not in existing_nodes:
+    migrated = dict(existing_nodes.pop(rename_old))
+    migrated["alias"] = rename_new
+    if migrated.get("ssh_host") == rename_old:
+        migrated["ssh_host"] = rename_new
+    existing_nodes[rename_new] = migrated
+    preserved_order = [rename_new if a == rename_old else a for a in preserved_order]
+
+if prune_alias and prune_alias in existing_nodes:
+    existing_nodes.pop(prune_alias, None)
+    preserved_order = [a for a in preserved_order if a != prune_alias]
+
+knot_nodes = {}
+manifest_anchor = ""
+manifests = []
+for mf in sorted(glob.glob(os.path.join(nodes_dir, "*.json"))):
+    with open(mf, "r", encoding="utf-8") as f:
+        m = json.load(f)
+    if not isinstance(m, dict):
+        continue
+    alias = str(m.get("id") or os.path.splitext(os.path.basename(mf))[0])
+    if str(m.get("role") or "").lower() == "anchor" and not manifest_anchor:
+        manifest_anchor = alias
+    manifests.append((alias, m))
+
+manifest_aliases = {a for a, _ in manifests}
+if manifest_anchor:
+    detected_anchor = manifest_anchor
+elif anchor_id and anchor_id in manifest_aliases:
+    detected_anchor = anchor_id
+else:
+    detected_anchor = anchor_id
+
+for alias, m in manifests:
+    hostname = str(m.get("hostname") or alias)
+    raw_role = str(m.get("role") or "").lower()
+    prev = existing_nodes.get(alias, {})
+    caps = m.get("capabilities") if isinstance(m.get("capabilities"), dict) else {}
+
+    if raw_role == "anchor" or (detected_anchor and alias == detected_anchor):
+        role = "anchor"
+    elif prev.get("role") in valid_roles and prev.get("role") != "anchor":
+        role = prev["role"]
+    elif raw_role in valid_roles:
+        role = raw_role
+    elif any(k in f"{alias} {hostname}".lower() for k in ("handheld", "deck", "ally", "rog", "steam")):
+        role = "handheld"
+    elif caps.get("gpu") or caps.get("cuda"):
+        role = "compute"
+    else:
+        role = "worker"
+
+    if isinstance(prev.get("hardware_tags"), list):
+        hw_tags = list(prev["hardware_tags"])
+    else:
+        hw_tags = []
+        for t in (m.get("hardware_tags") or m.get("tags") or []):
+            if isinstance(t, str) and t not in hw_tags:
+                hw_tags.append(t)
+        if m.get("arch") and str(m["arch"]) not in hw_tags:
+            hw_tags.append(str(m["arch"]))
+        for cap_k in ("gpu", "cuda", "battery"):
+            if caps.get(cap_k) and cap_k not in hw_tags:
+                hw_tags.append(cap_k)
+
+    merged = dict(prev)
+    merged["alias"] = alias
+    merged["ssh_host"] = str(prev.get("ssh_host") or alias)
+    merged["role"] = role
+    merged["hardware_tags"] = hw_tags
+    merged["repo_roots"] = list(prev["repo_roots"]) if isinstance(prev.get("repo_roots"), list) else []
+    merged["enabled"] = bool(prev["enabled"]) if "enabled" in prev else True
+    merged["is_local"] = bool(alias == my_node_id or hostname == my_host or alias == my_host)
+    knot_nodes[alias] = merged
+
+final_nodes = []
+seen = set()
+for a in preserved_order:
+    if a in knot_nodes:
+        final_nodes.append(knot_nodes[a])
+        seen.add(a)
+    elif a in existing_nodes:
+        final_nodes.append(existing_nodes[a])
+        seen.add(a)
+for a, entry in knot_nodes.items():
+    if a not in seen:
+        final_nodes.append(entry)
+
+out = dict(existing)
+out["schema_version"] = existing.get("schema_version", 1)
+out["anchor"] = detected_anchor or existing.get("anchor") or (final_nodes[0]["alias"] if final_nodes else "")
+out["updated_at"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+out["nodes"] = final_nodes
+out["virtual_targets"] = existing["virtual_targets"] if isinstance(existing.get("virtual_targets"), list) else []
+
+parent_dir = os.path.dirname(os.path.abspath(fleet_path))
+os.makedirs(parent_dir, exist_ok=True)
+fd, tmp_path = tempfile.mkstemp(dir=parent_dir, prefix=".fleet.json.", suffix=".tmp")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as tmp_f:
+        json.dump(out, tmp_f, indent=2)
+        tmp_f.write("\n")
+        tmp_f.flush()
+        os.fsync(tmp_f.fileno())
+    os.chmod(tmp_path, 0o600)
+    os.replace(tmp_path, fleet_path)
+except Exception:
+    if os.path.exists(tmp_path):
+        os.remove(tmp_path)
+    raise
+PY_FLEET_EOF
+
+  knot_log_ok "Synchronized agyis fleet manifest ($fleet_path)."
   return 0
 }
 
@@ -863,6 +999,7 @@ print('\n'.join(res))
     swarm_sync_strand_pull
   fi
 
+  swarm_sync_export_agyis_fleet --if-exists
   return 0
 }
 
