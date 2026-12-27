@@ -213,7 +213,9 @@ sync_active_swarm() {
       uname="$(basename "$udir")"
       if [ "$(id -u)" -eq 0 ]; then
         local ugroup=""
-        ugroup="$(id -gn "$uname")"
+        if ! ugroup="$(id -gn "$uname" 2>&1)"; then
+          continue
+        fi
         local cur_swarm="" cur_owner=""
         if [ -r "$sdir/active_swarm" ]; then
           cur_swarm="$(tr -d '[:space:]' < "$sdir/active_swarm")"

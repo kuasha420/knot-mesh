@@ -239,7 +239,7 @@ rep_out="$(doctor_repair_local 2>&1)" || rep_rc=$?
 echo "$rep_out" | grep -q "Local repair operations completed"
 test -f "$HOME/.config/systemd/user/knot-kdeconnect-reconcile.service"
 test -f "$HOME/.config/systemd/user/knot-kdeconnect-reconcile.timer"
-# Note: deskflow_configure (core/modules/deskflow.sh:617-621) is gated separately in its own slice;
+# Note: deskflow_configure (core/modules/deskflow.sh:728-736) is gated separately in its own slice;
 # verify here that no live Flatpak DB was created under sandbox HOME and all calls hit our mock.
 if [ -e "$HOME/.local/share/flatpak/db/kde-authorized" ]; then
   echo "FAIL: real Flatpak DB file created under sandbox HOME" >&2

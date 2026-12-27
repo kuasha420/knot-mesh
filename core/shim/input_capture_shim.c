@@ -134,9 +134,10 @@ static void on_session_created(GObject *source, GAsyncResult *res, gpointer user
 }
 
 static void register_portal_app_id(void) {
-    static gboolean attempted = FALSE;
-    if (attempted) return;
-    attempted = TRUE;
+    static gsize once_init = 0;
+    if (!g_once_init_enter(&once_init)) {
+        return;
+    }
 
     const char *app_id = getenv("XDG_DESKTOP_PORTAL_APP_ID");
     if (!app_id || app_id[0] == '\0') {
@@ -149,6 +150,7 @@ static void register_portal_app_id(void) {
         fprintf(stderr, "[knot-shim] Registry.Register skipped (no session bus): %s\n",
                 error ? error->message : "unknown");
         g_clear_error(&error);
+        g_once_init_leave(&once_init, 1);
         return;
     }
 
@@ -177,6 +179,7 @@ static void register_portal_app_id(void) {
         g_variant_unref(reply);
     }
     g_object_unref(bus);
+    g_once_init_leave(&once_init, 1);
 }
 
 void xdp_portal_create_input_capture_session(XdpPortal *portal,
