@@ -1,80 +1,92 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Arafat Zahan (@kuasha420) -->
+<!-- Corporate Stewardship & Infrastructure: Purrfect Software Limited (PSL) -->
+<!-- Governed by: ICARO-42/b Ordinance (Company-Supported Personal IP Framework) -->
+
 # Getting Started with Knot Mesh
 
-This guide walks through setting up **Knot Mesh** (Layer 1/2 Physical Desktop, Wayland KVM, Display & LAN Mesh) on Arch Linux and KDE Plasma 6 Wayland — and optionally bridging it into [`agyis-harness`](https://github.com/kuasha420/agyis-harness) `/fleet` for Layer 3/4 multi-host AI orchestration.
+### **Go from separate Arch Linux machines to one seamless desk in five minutes.**
+
+**Target Audience**: Arch Linux, EndeavourOS, and SteamOS Users Building a Multi-Device Wayland Desk  
+**Ecosystem**: Part of the **Agyis** ecosystem — Layer 1/2 physical hardware fabric for **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** `/fleet`.
+
+This guide walks you through installing **Knot Mesh**, pairing your desktop, laptop, and handheld on KDE Plasma 6 Wayland, testing KVM/clipboard/virtual displays, and optionally exporting your machines into **Agyis Harness** `/fleet`.
 
 ---
 
 ## Table of Contents
 
-- [Overview & Node Roles](#overview--node-roles)
-- [Prerequisites](#prerequisites)
+- [How Node Roles Work](#how-node-roles-work)
+- [Before You Start](#before-you-start)
 - [Step 1: Install Knot Mesh](#step-1-install-knot-mesh)
-- [Step 2: Bootstrap the Anchor Workstation](#step-2-bootstrap-the-anchor-workstation)
-- [Step 3: Pair Strands (Laptops & Handhelds)](#step-3-pair-strands-laptops--handhelds)
-- [Step 4: Configure Spatial Screen Topology](#step-4-configure-spatial-screen-topology)
-- [Step 5: Verify Mesh Health & Features](#step-5-verify-mesh-health--features)
-- [Step 6: Bridge into `agyis-harness` `/fleet` (Optional)](#step-6-bridge-into-agyis-harness-fleet-optional)
+- [Step 2: Set Up Your Anchor Desktop](#step-2-set-up-your-anchor-desktop)
+- [Step 3: Pair Your Laptops & Handhelds (Strands)](#step-3-pair-your-laptops--handhelds-strands)
+- [Step 4: Match Your Physical Desk Layout](#step-4-match-your-physical-desk-layout)
+- [Step 5: Verify Health, Clipboard & Virtual Monitors](#step-5-verify-health-clipboard--virtual-monitors)
+- [Step 6: Connect to Agyis Harness `/fleet` (Optional)](#step-6-connect-to-agyis-harness-fleet-optional)
+- [Common Day-One Questions](#common-day-one-questions)
 - [Next Steps](#next-steps)
 
 ---
 
-## Overview & Node Roles
+## How Node Roles Work
 
-A Knot Mesh swarm consists of two interactive roles (plus optional headless compute nodes):
+Every machine in a Knot desk has one simple role:
 
-1. **Anchor**:
-   - The primary stationary workstation (e.g. multi-monitor desktop).
-   - Runs the **Deskflow KVM Server** (`knot-deskflow.service`) on port `24800/tcp`.
-   - Holds the authoritative swarm manifests, `topology.json`, and Deskflow TLS certificate (`~/.config/Deskflow/tls/deskflow.pem`).
-   - Synchronizes configuration and certificates to Strands over key-authenticated OpenSSH.
+1. **Anchor** *(your home-base workstation)*:
+   - Usually your stationary desktop with your main keyboard and mouse.
+   - Runs the Deskflow KVM server (`24800/tcp`) and holds the single source of truth for screen layout (`topology.json`), node manifests, and the Deskflow TLS certificate.
+   - Pushes updates and certificates to other machines over key-authenticated SSH.
 
-2. **Strand**:
-   - Roaming or secondary machines (laptops, handheld PCs).
-   - Connects to the Anchor over LAN / Wi-Fi using persistent SSH `ControlMaster` sockets and Deskflow KVM.
-   - Monitors physical networks via `knot-guard.service` to switch active swarms or isolate safely in Standalone Mode on public Wi-Fi.
+2. **Strand** *(your roaming laptops & handhelds)*:
+   - Connects automatically to your Anchor over LAN or Wi-Fi whenever you are on your trusted network.
+   - Watches your router's physical hardware identity via `knot-guard` — so when you take your laptop to a café or hotel, it automatically isolates into Standalone Mode and stops KVM/passwordless `sudo`.
+
+3. **Headless** *(optional compute box without monitors)*:
+   - Joins zero-config LAN resolution, `ControlMaster` SSH, and `agyis fleet.json` export while staying out of your Deskflow screen graph.
 
 ```text
                     ┌─────────────────────────────────────────┐
-                    │          Anchor (Workstation)           │
-                    │  - Deskflow Server (KVM :24800/tcp)     │
-                    │  - Spatial Topology Compiler            │
-                    │  - Authoritative SSH & PEM Distribution │
+                    │         Anchor (Primary Desktop)        │
+                    │  - Deskflow KVM Server (:24800/tcp)     │
+                    │  - Desk Layout Compiler (topology.json) │
+                    │  - Authoritative SSH & TLS Pinning      │
                     └───────────────────▲─────────────────────┘
                                         │
-                 OpenSSH ControlMaster  │  Deskflow Wayland
-                 & TLS Fingerprint Sync │  Input Capture Shim
+                 OpenSSH ControlMaster  │  Deskflow Wayland KVM
+                 & TLS Fingerprint Sync │  + InputCapture Shim
                                         │
                     ┌───────────────────▼─────────────────────┐
-                    │             Roaming Strand              │
-                    │  - NetworkManager Dispatcher Guard      │
-                    │  - Dynamic PAM Sudo Gate                │
-                    │  - Wayland LayerShell Boundary Strip    │
+                    │       Strand (Laptop / Handheld)        │
+                    │  - Roaming Network Guard (knot-guard)   │
+                    │  - Dynamic PAM Subnet Sudo Gate         │
+                    │  - Optional Virtual Monitor (KRDC)      │
                     └─────────────────────────────────────────┘
 ```
 
 ---
 
-## Prerequisites
+## Before You Start
 
-Ensure all machines meet these requirements:
+Make sure each machine has:
 
-- **Operating System**: Arch Linux, EndeavourOS, or SteamOS 3.5+ (developer mode).
-- **Desktop Environment**: KDE Plasma 6 running a **native Wayland session**.
-- **User Account**: Standard user with `sudo` privileges.
-- **Network**: Devices reachable on the same trusted local LAN / Wi-Fi subnet.
-- **Packages**: `openssh`, `deskflow`, `python`, `jq`. (For virtual monitors, install `krdp` on the host and `krdc` / `freerdp` on the client.)
+- **OS**: Arch Linux, EndeavourOS, or SteamOS 3.5+ (developer mode).
+- **Desktop**: KDE Plasma 6 running a **native Wayland session** (for interactive Anchor/Strand machines).
+- **Account**: A standard user account with `sudo` access.
+- **Network**: All devices connected to the same trusted home or studio LAN / Wi-Fi subnet.
+- **Core Packages**: `openssh`, `deskflow`, `python`, `jq`. *(For virtual monitors, install `krdp` on the Anchor and `krdc` + `freerdp` on the Strand.)*
 
 ---
 
 ## Step 1: Install Knot Mesh
 
-Install on every workstation and strand:
+Run the installer on your Anchor and each Strand:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/kuasha420/knot-mesh/main/install.sh | bash
 ```
 
-Or build from source via `makepkg`:
+Prefer an Arch package built from source?
 
 ```bash
 git clone https://github.com/kuasha420/knot-mesh.git
@@ -82,65 +94,61 @@ cd knot-mesh
 makepkg -si
 ```
 
-This installs:
-- Binaries (`knot`, `knot-installer`, `knot-autounlock`, `knot-stripd`, `knot-vmon-keepalive`, `knot-vmon-patch-krdp`) into `/usr/bin/` (package) or `~/.local/bin/` (user/dev install).
-- Core modules and shims into `/usr/lib/knot-mesh/` (package) or `~/.local/share/knot-mesh/` (user install).
-- Systemd user units (`knot-deskflow`, `knot-guard`, `knot-stripd`, `knot-autologin-reconcile.{service,timer}`, `knot-kdeconnect-reconcile.{service,timer}`) into `~/.config/systemd/user/`.
+This installs the `knot` and `knot-installer` CLIs, core Wayland/SSH modules, systemd user services, and the single-source `knot-mesh` operational skill.
 
 ---
 
-## Step 2: Bootstrap the Anchor Workstation
+## Step 2: Set Up Your Anchor Desktop
 
-On your primary workstation, initialize a new swarm:
+On your primary desktop, initialize your first desk profile (called a *swarm*):
 
 ```bash
 knot-installer init --name "Home Studio" --id "home"
 ```
 
-### What `init` Performs
-1. **Wayland Display Probing**: Queries `kscreen-doctor` for display resolution, refresh rate, scale factor, and geometry.
-2. **Swarm Profile Creation**: Writes `/etc/knot/swarms.d/home.conf` and `~/.config/knot/swarms/home/swarm.conf` pinned to the active Gateway MAC, Wi-Fi SSID, and subnet CIDR.
-3. **Firewall Configuration**: Opens subnet-scoped mesh ports (`22`, `24800`, `5353`, `1714–1764`, `5900–5910`) in UFW or firewalld (bypass with `--skip-firewall`).
-4. **Skill Symlink**: Links [`runtime/skills/knot-mesh/SKILL.md`](../runtime/skills/knot-mesh/SKILL.md) to `~/.gemini/config/skills/knot-mesh`.
-5. **Service Launch**: Enables and starts `knot-deskflow.service`, `knot-stripd.service`, and `knot-guard.service`.
+What `init` sets up for you:
+1. **Reads your real monitors** via `kscreen-doctor` (resolution, refresh rate, scale, and layout).
+2. **Pins your trusted network** using the active router's Gateway MAC, Wi-Fi SSID, and subnet CIDR (`/etc/knot/swarms.d/home.conf` and `~/.config/knot/swarms/home/swarm.conf`).
+3. **Configures subnet-scoped firewall rules** for UFW or firewalld (`22`, `24800`, `5353`, `1714–1764`, `5900–5910`; pass `--skip-firewall` to manage them yourself).
+4. **Links the agent skill** ([`runtime/skills/knot-mesh/SKILL.md`](../runtime/skills/knot-mesh/SKILL.md)) to `~/.gemini/config/skills/knot-mesh`.
+5. **Starts core services**: `knot-deskflow.service`, `knot-stripd.service`, and `knot-guard.service`.
 
 ---
 
-## Step 3: Pair Strands (Laptops & Handhelds)
+## Step 3: Pair Your Laptops & Handhelds (Strands)
 
-Generate a pairing invitation on the Anchor:
+On your **Anchor**, print the pure-SSH join command for your active desk:
 
 ```bash
 knot-installer invite
 ```
 
-On the Strand, enroll into the swarm using the displayed Anchor address and token:
+On your **laptop or handheld**, run the `join` command printed by `invite`:
 
 ```bash
-knot-installer join <anchor_endpoint> <token>
+knot-installer join <user@anchor_host> --port <ssh_port> --swarm <swarm_id>
 ```
 
-### What Pairing Configures
-1. Exchanges Ed25519 SSH public keys between Anchor and Strand.
-2. Captures the Strand's Wayland display geometry via `kscreen-doctor`.
-3. Writes the swarm profile and node manifest under `~/.config/knot/swarms/<swarm_id>/nodes/`.
-4. Synchronizes the Anchor's Deskflow TLS certificate (`~/.config/Deskflow/tls/deskflow.pem`) over SSH with SHA-256 fingerprint verification.
-5. Starts `knot-deskflow.service`, `knot-stripd.service`, and `knot-guard.service`, and runs non-blocking KDE Connect reconciliation.
+Pairing automatically:
+1. Exchanges Ed25519 SSH keys between Anchor and Strand.
+2. Captures the Strand's Wayland display geometry and saves its manifest in `~/.config/knot/swarms/<swarm_id>/nodes/`.
+3. Copies and SHA-256-verifies the Anchor's Deskflow TLS certificate (`~/.config/Deskflow/tls/deskflow.pem`, `0600`) directly over SSH.
+4. Starts `knot-deskflow.service` and `knot-guard.service`, and runs non-blocking KDE Connect discovery.
 
 ---
 
-## Step 4: Configure Spatial Screen Topology
+## Step 4: Match Your Physical Desk Layout
 
-Inspect and adjust screen positions relative to the Anchor:
+Tell Knot where each laptop or handheld physically sits relative to your desktop monitors:
 
 ```bash
-knot topology show                                      # Render 2D ASCII screen layout
-knot topology link <anchor_id> left <strand_id>         # Place strand to the left (reciprocal auto-link)
+knot topology show                                      # Preview your 2D desk map in ASCII
+knot topology link <anchor_id> left <laptop_id>         # Put laptop on the left edge (auto-links return path)
 knot topology link <anchor_id> below <handheld_id> --span 25-75
-knot topology align-internal                            # Align internal displays via KScreen
+knot topology align-internal                            # Align multi-monitor internal geometry via KScreen
 ```
 
-Reload KVM across the mesh when topology changes:
+Apply layout changes across every machine:
 
 ```bash
 knot kvm restart
@@ -148,51 +156,66 @@ knot kvm restart
 
 ---
 
-## Step 5: Verify Mesh Health & Features
+## Step 5: Verify Health, Clipboard & Virtual Monitors
 
-Run diagnostics and smoke tests from the Anchor:
+Confirm everything is green from your Anchor (or any Strand):
 
 ```bash
-knot doctor local                    # Check active swarm, SSH, Deskflow, guard, firewall, portals
-knot status                          # Live reachability, latency, IP, and KVM state
-knot exec -P --all "hostname; uptime"  # Zero-token parallel SSH execution across the mesh
+knot status                              # Shows ONLINE, ping latency, and KVM CONNECTED on every node
+knot doctor --all                        # Verifies SSH, Deskflow TLS parity, portals, firewall, and services
+knot exec -P --all "hostname; uptime"    # Sub-second parallel SSH check at zero AI tokens
 ```
 
-Bootstrap and verify KDE Connect clipboard sharing and virtual monitors:
+*(Note: When native Deskflow is installed, `knot doctor` automatically recognizes it and skips unnecessary Flatpak portal warnings.)*
+
+Enable unified clipboard sharing and test a virtual monitor:
 
 ```bash
-# 1. Zero-interaction SSH-trusted pairing across all strands
+# 1. Zero-interaction SSH-trusted KDE Connect pairing across all Strands
 knot kdeconnect pair --all
 
-# 2. Verify fleet-wide pairing & clipboard round-trip
+# 2. Confirm pairings and run an end-to-end clipboard round-trip check
 knot kdeconnect status --all
 knot clip test --all
 
-# 3. Broadcast clipboard content
+# 3. Copy text everywhere at once
 knot clip set "Hello from Knot Mesh"
 
-# 4. Extend Anchor desktop onto a strand as a Wayland virtual monitor
+# 4. Turn a docked handheld or laptop into a fullscreen Wayland virtual monitor
 knot display extend <node_id>
 knot display stop <node_id>
 ```
 
 ---
 
-## Step 6: Bridge into `agyis-harness` `/fleet` (Optional)
+## Step 6: Connect to Agyis Harness `/fleet` (Optional)
 
-If you use [`agyis-harness`](https://github.com/kuasha420/agyis-harness) for multi-host AI orchestration (Fleet Board, `fleet_*` MCP tools, quota gating, LAN worktrees, Gate 2 landing), export your Knot node manifests into `~/.config/agyis/fleet.json`:
+If you use **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** to orchestrate multi-host AI agents across your machines, export your Knot desk into `~/.config/agyis/fleet.json` (`0600`):
 
 ```bash
-knot sync --fleet          # Non-destructive merge into ~/.config/agyis/fleet.json (0600)
-agyis fleet status         # Verify nodes appear in Ring 3 /fleet
+knot sync --fleet          # Export or refresh ~/.config/agyis/fleet.json
+agyis fleet status         # Confirm all physical nodes appear in Ring 3 /fleet
 ```
 
-Once `~/.config/agyis/fleet.json` exists, subsequent `knot sync`, `knot node rename`, and `knot offboard` runs keep it automatically refreshed while preserving custom `virtual_targets`, `hardware_tags`, `repo_roots`, and `enabled` flags.
+You can also combine mesh sync and fleet export in one command (`knot sync --all --dev --fleet`). Once `fleet.json` exists, `knot sync`, `knot node rename`, and `knot offboard` keep it updated automatically while preserving custom `virtual_targets`, `hardware_tags`, `repo_roots`, and `enabled` flags.
+
+---
+
+## Common Day-One Questions
+
+- **How do I lock my mouse to one screen while gaming or presenting?**  
+  Run `knot kvm lock-toggle` (or bind it to a KDE shortcut). Anchor persists the lock state into `topology.json` so even a sleeping handheld stays in sync when it wakes.
+- **What happens when I take my laptop to a coffee shop?**  
+  `knot-guard` checks the router's Gateway MAC and Wi-Fi BSSID. Because the café network is untrusted, it drops into Standalone Mode, stops Deskflow KVM, and disables dynamic passwordless `sudo` automatically.
+- **One of my secondary screens went to sleep — how do I wake it without walking over?**  
+  Run `knot exec <node_id> "knot screen unlock"` (or `knot screen unlock` locally) to unlock the Wayland session and wake DPMS.
+- **How do I keep a git development checkout synced across all my devices?**  
+  Run `knot update --dev --all && knot sync --all --dev --fleet` from the Anchor — KVM stays connected throughout the update.
 
 ---
 
 ## Next Steps
 
-- **[CLI Reference Manual](CLI_REFERENCE.md)**: Full command syntax and options.
-- **[Firewall & Network Configuration](FIREWALL.md)**: Subnet-scoped ports and manual UFW/firewalld/nftables rules.
-- **[System Architecture](../ARCHITECTURE.md)**: Deep dive into the Layer 1/2 substrate and `fleet.json` bridge.
+- **[CLI Reference Manual](CLI_REFERENCE.md)**: Every `knot` and `knot-installer` subcommand and flag.
+- **[Firewall & Security Guide](FIREWALL.md)**: Exact LAN ports and UFW / firewalld / nftables rules.
+- **[System Architecture](../ARCHITECTURE.md)**: Deep technical specification of the physical substrate and `fleet.json` bridge.

@@ -1,7 +1,15 @@
-# Knot Mesh — Architectural Specification & Design
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Arafat Zahan (@kuasha420) -->
+<!-- Corporate Stewardship & Infrastructure: Purrfect Software Limited (PSL) -->
+<!-- Governed by: ICARO-42/b Ordinance (Company-Supported Personal IP Framework) -->
 
-> **Layer 1/2 Physical Desktop, Wayland KVM, Display & LAN Mesh for Arch Linux / KDE Plasma 6 Wayland.**  
-> Version: `v1.0.0-rc6`
+# Knot Mesh — System Architecture & Engineering Specification
+
+### **How your desktop, laptops, and handhelds stay fast, synced, and fenced — without a bloated control plane.**
+
+**Target Audience**: Contributors, Security Auditors, and Agyis Ecosystem Architects  
+**Ecosystem**: Part of the **Agyis** ecosystem — Layer 1/2 physical hardware fabric for **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** `/fleet`.  
+**Platform**: Arch Linux / EndeavourOS / SteamOS · KDE Plasma 6 Wayland · Release version tracked in [`VERSION`](VERSION)
 
 ---
 
@@ -91,6 +99,12 @@ When both wired Ethernet and Wi-Fi are connected simultaneously, Ethernet takes 
 ### 4-Second Debounce Protection
 NetworkManager dispatcher events (`up`, `down`, `dhcp4-change`) pass through a persistent debounce guard (`/run/knot/guard_debounce.pid`) enforcing a 4-second stabilization window before switching active swarm profiles.
 
+### Idle Battery Hygiene & Strand Unit Discipline
+`knot-guard` minimizes wakeups and journal churn on battery-powered laptops and handhelds:
+- Tracks an immutable per-session key (`stat -c '%d:%i:%W' "/run/user/$uid"`) alongside active swarm and role state so unchanged cycles do not spawn repeated root `sudo` PAM sessions every minute.
+- Normalizes `~/.local/state/knot/active_swarm` ownership to `${user}:${group}` so non-root user tools always maintain clean ownership.
+- Guards optional unit stops (`knot-autologin-reconcile.{timer,service}`) against unloaded units and disables `knot-stripd.service` on Strands so it never starts and gets killed on login.
+
 ### Graceful Standalone Mode
 When connected to untrusted networks (public Wi-Fi, hotels, airports):
 - Active swarm is set to `none`.
@@ -108,14 +122,14 @@ Deskflow server configuration (`deskflow-server.conf`) is compiled declaratively
 - **Fractional Boundary Mapping**: Supports sub-edge crossover windows (e.g. `0..25%`, `25..75%`, `75..100%`) across mismatched resolutions and DPI scales.
 - **Reciprocal Link Generation**: Automatically emits return links when only one direction is specified.
 - **Headless Isolation**: Nodes with `role == "headless"` or missing display outputs are excluded from the screen graph.
-- **Cursor Confinement (Locked Mode)**: When KVM lock is engaged (`knot kvm lock`), outbound links from the Anchor are omitted so the cursor stays locked locally.
+- **Cursor Confinement SSOT (Locked Mode)**: `deskflow_set_lock` atomically updates `"locked": true|false` inside `topology.json` alongside local `~/.local/state/knot/kvm_lock`. Outbound links from the Anchor are omitted while locked, and Strands derive authoritative lock state from synced `topology.json["locked"]` so sleeping handhelds never drift.
 
-### C InputCapture Persistence Shim (`core/shim/input_capture_shim.c`)
-Stock KDE Plasma 6 Wayland drops pointer barriers when displays enter DPMS sleep or portal sessions cycle. The preload shim (`libinputcapture-persist.so`) fixes this at the library boundary:
-1. Intercepts `xdp_portal_create_input_capture_session` and `xdp_portal_create_input_capture_session_finish` via `dlopen`/`dlsym`.
-2. Persists the portal restore token to `~/.local/share/Deskflow/input_capture_restore_token`.
-3. Records active barrier definitions from `xdp_input_capture_session_set_pointer_barriers`.
-4. Re-supplies the restore token across DPMS wake and portal restarts so barriers re-arm without interactive prompts.
+### C InputCapture Persistence Shim (`core/shim/input_capture_shim.c`) & Portal Self-Heal
+Stock KDE Plasma 6 Wayland drops pointer barriers when displays enter DPMS sleep or portal sessions cycle, and native (non-Flatpak) binaries appear as `"An unidentifiable application"` unless they register a desktop ID on `org.freedesktop.host.portal.Registry`. The preload shim (`libinputcapture-persist.so`) and `knot-deskflow` runner fix both at the portal boundary:
+1. Before launching `deskflow-core`, the runner's `portal_ready()` preflight verifies `org.freedesktop.portal.RemoteDesktop` is exposed and checks `org.freedesktop.portal.InputCapture` frontend vs. KDE backend (`org.freedesktop.impl.portal.desktop.kde`) `version` parity — restarting `xdg-desktop-portal.service` if a boot race left the frontend stuck at `version = 1` while the KDE backend exposes `version >= 2`.
+2. Before opening an InputCapture session, the shim calls `org.freedesktop.host.portal.Registry.Register("org.deskflow.deskflow", {})` (or `XDG_DESKTOP_PORTAL_APP_ID`) on the session bus so KDE identifies the app as **Deskflow** and binds restore tokens cleanly.
+3. Intercepts `xdp_portal_create_input_capture_session`, upgrades to `CreateSession2` with persistence, and saves/replays `~/.local/share/Deskflow/input_capture_restore_token`.
+4. Records active barrier definitions from `xdp_input_capture_session_set_pointer_barriers` and syncs inclusive pixel coordinates directly into KWin across DPMS wake and portal restarts without interactive prompts.
 
 ### Wayland LayerShell Edge Strips (`bin/knot-stripd`)
 PyQt6 Wayland LayerShell strips sit along active crossover monitor edges with WCAG-compliant per-node accent colors (`core/palette.py` / `knot color`), giving instant visual feedback during cursor transitions.
@@ -196,6 +210,7 @@ The Virtual Monitor Fabric expands an Anchor's desktop onto docked handhelds or 
 
 ### Continuous KDE Connect Reconciliation (`core/modules/kdeconnect.sh`)
 - Supervised by `knot-kdeconnect-reconcile.timer` and `knot-guard` roaming triggers.
+- Authoritatively reconciles `customDevices` in `~/.config/kdeconnect/config` to the current resolved mesh peer IPs (pruning stale historical DHCP addresses rather than appending forever).
 - Uses existing Ed25519 SSH credentials as out-of-band trust to prune stale device IDs, auto-accept verified pairings, and keep cross-node Wayland/Klipper clipboard sharing (`knot clip`) online.
 
 ---
@@ -215,9 +230,9 @@ The Virtual Monitor Fabric expands an Anchor's desktop onto docked handhelds or 
 
 - **Inputs**: Active Knot node manifests in `~/.config/knot/swarms/<active>/nodes/*.json`.
 - **Output**: `${AGYIS_FLEET_MANIFEST:-$HOME/.config/agyis/fleet.json}` written atomically via temp file and locked to `0600`.
-- **Mapped Fields**: `alias`, `ssh_host`, `role` (`anchor`, `compute`, `handheld`, `worker`), `hardware_tags`, `is_local`, `enabled`, `repo_roots`.
-- **Preservation Invariant**: Existing `virtual_targets`, custom `hardware_tags`, `repo_roots`, and `enabled` flags in `fleet.json` are strictly preserved across merges.
-- **Trigger Behavior**: Runs explicitly on `knot sync --fleet` / `knot fleet-sync`, and refreshes automatically at the end of `knot sync`, `knot node rename`, and `knot offboard` whenever `fleet.json` already exists.
+- **Mapped Fields**: `alias`, `ssh_host`, `role` (`anchor`, `compute`, `handheld`, `worker`), `hardware_tags` (supporting both dict-typed and list-typed manifest `capabilities`), `is_local`, `enabled`, `repo_roots`.
+- **Preservation Invariant**: Existing `virtual_targets`, custom `hardware_tags`, `repo_roots`, and `enabled` flags in `fleet.json` are strictly preserved across merges (empty `[]` tags backfill automatically from manifest capabilities).
+- **Trigger Behavior**: Runs standalone on `knot sync --fleet` / `knot fleet-sync`, composes cleanly with `knot sync --all --dev --fleet`, and refreshes automatically on `knot sync`, `knot node rename`, and `knot offboard` whenever `fleet.json` already exists.
 
 ---
 
@@ -237,4 +252,5 @@ The single-source operational skill [`runtime/skills/knot-mesh/SKILL.md`](runtim
 - **Python Exception Hygiene**: Bare `except:` and swallowed `except ...: pass` blocks are forbidden.
 - **Shell Hygiene**: All shell scripts enforce `set -euo pipefail`.
 - **POSIX Probing & Systemd Checks**: Use `command -v <cmd> >/dev/null` (no stderr redirection) and `systemctl --user is-active --quiet <unit>`.
-- **Automated Gate**: `tests/test_psl_integrity.sh` audits forbidden patterns, shell hygiene, `bash -n`, Python AST hygiene, and executable permissions.
+- **Unified Hermetic Runner (`tests/run_all.sh`)**: Runs **15 isolated suites** (`test_psl_integrity.sh` zero-error-swallowing/AST gate, `21` `pytest` tests, and `13` hermetic bash contract suites with live D-Bus/Flatpak/sudo isolation).
+- **Agyis Harness Compliance**: Passes `agyis audit aff --tests` (`100.0/100`), `agyis verify --anti-synthetic` (`0` warnings), `agyis rules --lint` (`0` echoes), and ships Ring 4A Cloud Remote Agent config in [`.agents/environment.json`](.agents/environment.json).

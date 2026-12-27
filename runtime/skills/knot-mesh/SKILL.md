@@ -56,8 +56,8 @@ knot socket <status|cleanup>                         # Manage ~/.cache/knot/ssh/
 
 ### Sync, Fleet Bridge, Updates & Health
 ```bash
-knot sync [--all|<node_id>] [--dev] [--fleet]        # Sync manifests/PEM, dev skill symlink, or fleet.json
-knot fleet-sync                                      # Shorthand for `knot sync --fleet`
+knot sync [--all|<node_id>] [--dev] [--fleet]        # Composable: sync manifests/PEM, dev symlinks, and/or fleet.json
+knot fleet-sync                                      # Standalone shorthand for `knot sync --fleet`
 knot update --dev [--all|<node_id>]                  # Fast-forward git pull without dropping KVM
 knot doctor [local|<node_id>|--all] [--repair]       # Diagnose mesh, SSH, KVM, display, guard & firewall
 knot swarm switch <swarm_id>                         # Switch active swarm profile & recompile KVM

@@ -1,8 +1,18 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Arafat Zahan (@kuasha420) -->
+<!-- Corporate Stewardship & Infrastructure: Purrfect Software Limited (PSL) -->
+<!-- Governed by: ICARO-42/b Ordinance (Company-Supported Personal IP Framework) -->
+
 # Knot Mesh CLI Reference Manual
 
-Comprehensive command-line reference for `knot` (daily Layer 1/2 physical mesh orchestrator) and `knot-installer` (bootstrap, onboarding, and lifecycle utility).
+### **Every physical mesh command, flag, and exit code in one place.**
 
-> **Note on Multi-Host AI Orchestration**: Multi-host AI agents, Fleet Board coordination, `fleet_*` MCP tools, quota gating, LAN worktree sync, and Gate 2 landing are owned by [`agyis-harness`](https://github.com/kuasha420/agyis-harness) (`/fleet`, `/fleet-ops`). Use `knot sync --fleet` to export this mesh into `~/.config/agyis/fleet.json`, then run `agyis fleet <command>`.
+**Target Audience**: Daily Terminal Users, Automation Scripts, and Multi-Host Fleet Pilots  
+**Ecosystem**: Part of the **Agyis** ecosystem — Layer 1/2 physical hardware fabric for **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** `/fleet`.
+
+Complete command-line reference for `knot` (daily physical mesh orchestrator) and `knot-installer` (initial setup, pairing, and lifecycle utility).
+
+> **Looking for Multi-Host AI Commands?** Multi-host AI agents, Fleet Board coordination, `fleet_*` MCP tools, quota gating, LAN worktrees, and Gate 2 landing live in **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** (`/fleet`, `/fleet-ops`). Run `knot sync --fleet` to export this desk into `~/.config/agyis/fleet.json`, then use `agyis fleet <command>`.
 
 ---
 
@@ -50,7 +60,7 @@ Comprehensive command-line reference for `knot` (daily Layer 1/2 physical mesh o
 | :--- | :--- | :--- |
 | `KNOT_ACTIVE_SWARM` | Explicitly overrides the active swarm profile for the shell session. | Read from `/run/knot/active_swarm` or `~/.local/state/knot/active_swarm` |
 | `KNOT_RUNTIME_DIR` | Directory containing runtime fences, sockets, and transient PID files. | `/run/knot` |
-| `KNOT_VERSION` | Knot release version override. | `1.0.0-rc6` |
+| `KNOT_VERSION` | Knot release version override. | Read from [`VERSION`](../VERSION) |
 | `KNOT_TEST_MODE` | If set (`1`), bypasses graphical prompts and system modifications. | Empty |
 | `KNOT_DEBUG` | Enables verbose diagnostic traces on `stderr` if set (`1`). | Empty |
 | `AGYIS_FLEET_MANIFEST` | Target path for the `knot sync --fleet` JSON bridge. | `~/.config/agyis/fleet.json` |
@@ -73,7 +83,7 @@ All Knot Mesh CLI utilities, daemons, and tests enforce the **PSL Gold Standard*
 ## 1. Core Mesh & Fleet Bridge Commands
 
 ### `knot status`
-Displays real-time mesh telemetry, active swarm profile, local node identity, reachability, latency, and Deskflow KVM status.
+Displays live mesh telemetry: active swarm profile, local node identity, reachability, ping latency, resolved IP, and Deskflow KVM status. On local Strands (`127.0.0.1`), KVM status matches local non-loopback LAN IPs and established `:24800` sockets against the Anchor so every node reports accurate `CONNECTED` state.
 
 ```bash
 knot status
@@ -82,7 +92,7 @@ knot
 ```
 
 ### `knot doctor`
-Multi-tier health diagnosis covering systemd units, network interfaces, SSH keys, Wayland portals, Deskflow KVM, virtual monitors, and KDE Connect pairings.
+Multi-tier health audit covering systemd units, network interfaces, SSH keys, Wayland portals, Deskflow KVM, virtual monitors, and KDE Connect pairings. Automatically recognizes native Deskflow installs and skips Flatpak portal checks unless Flatpak Deskflow is present.
 
 ```bash
 knot doctor local                  # Diagnose local workstation only
@@ -94,25 +104,25 @@ knot doctor --repair               # Diagnose and run automated repairs (alias: 
 Checks:
 1. Active swarm profile validity (`/etc/knot/swarms.d` or `~/.config/knot/swarms`).
 2. Network & ports: OpenSSH and Deskflow KVM (`24800/tcp`), plus virtual monitor rules (`5900–5950/tcp`).
-3. Display manager & Wayland portal readiness for advisory autounlock.
+3. Display manager & Wayland portal readiness for advisory autounlock (and Flatpak `kde-authorized` permissions when Flatpak Deskflow is used).
 4. Systemd user services: `knot-deskflow`, `knot-stripd`, `knot-guard`, reconcile timers.
 5. Bidirectional Ed25519 SSH key mesh and Deskflow TLS fingerprint parity.
 
 ### `knot sync`
-Synchronizes declarative swarm manifests, Deskflow TLS certificates, screen topologies, and dev skill symlinks over SSH.
+Synchronizes declarative swarm manifests, Deskflow TLS certificates, screen topologies, dev skill symlinks, and the `agyis` `fleet.json` bridge over SSH. Flags compose cleanly (for example, `knot sync --all --dev --fleet` runs the full mesh dev sync first and exports `fleet.json` at the end).
 
 ```bash
 knot sync                          # Standalone sync: pull manifests/topology from Anchor
 knot sync <node_id>                # Anchor mode: push config & Deskflow PEM to a Strand
 knot sync --all                    # Anchor mode: push across all active Strands
-knot sync --fleet                  # Export active Knot nodes to ~/.config/agyis/fleet.json (0600)
+knot sync --fleet                  # Standalone export: write ~/.config/agyis/fleet.json (0600)
 knot sync --dev                    # Dev mode: heal local symlinks & runtime/skills/knot-mesh link
-knot sync --dev --all              # Dev mode: heal dev environment across all Strands
+knot sync --all --dev --fleet      # Full dev sync across all Strands + fleet.json export
 knot sync --dev <node_id>          # Dev mode: heal dev environment on a specific Strand
 ```
 
-- **`--fleet`**: Runs `swarm_sync_export_agyis_fleet()` using atomic temp-file writes (`chmod 0600`). Maps each node manifest to `agyis` `fleet.json` fields (`alias`, `ssh_host`, `role`, `hardware_tags`, `is_local`, `enabled`, `repo_roots`) while strictly preserving existing `virtual_targets`, custom `hardware_tags`, `repo_roots`, and `enabled` flags. Also runs automatically at the end of `knot sync` whenever `${AGYIS_FLEET_MANIFEST:-$HOME/.config/agyis/fleet.json}` already exists.
-- **`--dev`**: Marks `~/.config/knot/install_type` as `dev`, heals `~/.local/bin/*` symlinks to the active worktree, symlinks `~/.gemini/config/skills/knot-mesh`, and prunes dangling skill symlinks.
+- **`--fleet`**: Runs `swarm_sync_export_agyis_fleet()` using atomic temp-file writes (`chmod 0600`). Maps each node manifest (supporting both dict-typed and list-typed `capabilities`) to `agyis` `fleet.json` fields (`alias`, `ssh_host`, `role`, `hardware_tags`, `is_local`, `enabled`, `repo_roots`) while preserving existing `virtual_targets`, custom `hardware_tags`, `repo_roots`, and `enabled` flags. Also refreshes automatically at the end of `knot sync` whenever `${AGYIS_FLEET_MANIFEST:-$HOME/.config/agyis/fleet.json}` already exists.
+- **`--dev`**: Marks `~/.config/knot/install_type` as `dev`, heals `~/.local/bin/*` symlinks to the active checkout, symlinks `~/.gemini/config/skills/knot-mesh`, prunes dangling skill symlinks, and leaves external Antigravity user preferences untouched.
 - **`--force-prod` / `--force-dev`**: Override dev/prod safety lockouts.
 
 ### `knot fleet-sync`
@@ -219,12 +229,12 @@ Flags: `-d, --delay <minutes|now>`, `-m, --msg "<message>"`, `-f, --force, -y`.
 ## 2. Physical Desktop, KVM & Display Commands
 
 ### `knot kvm`
-Controls the Wayland Deskflow KVM server and client daemons.
+Controls the Wayland Deskflow KVM server and client daemons. Lock transitions (`lock` / `unlock` / `lock-toggle`) persist `topology.json["locked"]` alongside local state so sleeping Strands derive the authoritative lock state when they wake.
 
 ```bash
 knot kvm status                    # Display Deskflow daemon and connection state
 knot kvm restart                   # Coordinated KVM restart across the swarm
-knot kvm lock                      # Confine cursor to the local screen
+knot kvm lock                      # Confine cursor to the local screen (persists topology.json)
 knot kvm unlock                    # Release cursor confinement across screen edges
 knot kvm lock-toggle               # Toggle cursor confinement
 ```
@@ -257,7 +267,7 @@ knot autologin <node_id>           # Trigger advisory autologin on a specific St
 ```
 
 ### `knot kdeconnect`
-Manages KDE Connect mesh sync, custom device discovery, zero-interaction SSH-trusted pairing, and cross-node clipboard sharing (`core/modules/kdeconnect.sh`).
+Manages KDE Connect mesh sync, authoritative `customDevices` reconciliation (replacing stale historical DHCP IPs with active resolved mesh peers), zero-interaction SSH-trusted pairing, and cross-node clipboard sharing (`core/modules/kdeconnect.sh`).
 
 ```bash
 knot kdeconnect status [--all]                        # Discovered/paired devices & clipboard state
@@ -347,22 +357,22 @@ Initializes the current workstation as an Anchor for a new Knot Mesh swarm.
 ```bash
 knot-installer init [--name <name>] [--id <id>] [--anchor-id <id>] \
   [--gateway-mac <mac>] [--ssid <ssid>] [--subnet <cidr>] \
-  [--headless] [--skip-firewall]
+  [--headless] [--skip-firewall] [--skip-skills]
 ```
 
 ### `knot-installer invite`
-Generates a short-lived pairing invitation and coordinates Strand onboarding over SSH.
+Displays pure-SSH onboarding instructions to join a Strand device to this Anchor.
 
 ```bash
-knot-installer invite [--ttl <seconds>] [--anchor-ip <ip>]
+knot-installer invite [--port <port>] [--swarm <id>]
 ```
 
 ### `knot-installer join`
-Enrolls the local workstation or handheld as a Strand into an existing swarm.
+Enrolls the local workstation or handheld as a Strand into an existing swarm over pure SSH.
 
 ```bash
-knot-installer join <anchor_endpoint> <token> [--id <id>] [--role <strand|headless>] \
-  [--width <px>] [--height <px>] [--scale <factor>] [--auto] [--skip-firewall]
+knot-installer join <user@anchor_host> [--id <id>] [--role <strand|headless>] \
+  [--port <port>] [--swarm <id>] [--skip-firewall] [--skip-skills]
 ```
 
 ### `knot-installer doctor`
