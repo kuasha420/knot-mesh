@@ -212,12 +212,27 @@ sync_active_swarm() {
       local uname
       uname="$(basename "$udir")"
       if [ "$(id -u)" -eq 0 ]; then
-        echo "$target_swarm" > "$sdir/active_swarm.tmp"
-        chown "$uname" "$sdir/active_swarm.tmp"
-        mv -f "$sdir/active_swarm.tmp" "$sdir/active_swarm"
+        local ugroup=""
+        ugroup="$(id -gn "$uname")"
+        local cur_swarm="" cur_owner=""
+        if [ -r "$sdir/active_swarm" ]; then
+          cur_swarm="$(tr -d '[:space:]' < "$sdir/active_swarm")"
+          cur_owner="$(stat -c '%U:%G' "$sdir/active_swarm")"
+        fi
+        if [ "$cur_swarm" != "$target_swarm" ] || [ "$cur_owner" != "${uname}:${ugroup}" ]; then
+          echo "$target_swarm" > "$sdir/active_swarm.tmp"
+          chown "${uname}:${ugroup}" "$sdir/active_swarm.tmp"
+          mv -f "$sdir/active_swarm.tmp" "$sdir/active_swarm"
+        fi
       elif [ "${USER:-}" = "$uname" ]; then
-        echo "$target_swarm" > "$sdir/active_swarm.tmp"
-        mv -f "$sdir/active_swarm.tmp" "$sdir/active_swarm"
+        local cur_swarm=""
+        if [ -r "$sdir/active_swarm" ]; then
+          cur_swarm="$(tr -d '[:space:]' < "$sdir/active_swarm")"
+        fi
+        if [ "$cur_swarm" != "$target_swarm" ]; then
+          echo "$target_swarm" > "$sdir/active_swarm.tmp"
+          mv -f "$sdir/active_swarm.tmp" "$sdir/active_swarm"
+        fi
       fi
     fi
   done
@@ -282,30 +297,131 @@ is_local_anchor() {
   return 1
 }
 
-run_user_service_cmd() {
+reconcile_user_services_batched() {
   local uid="$1"
   local uname="$2"
-  shift 2
-  local cmd_str="$*"
-  local cmd_out=""
-  if [ "$(id -u)" -eq "$uid" ]; then
-    if ! cmd_out="$("$@" 2>&1)"; then
-      logger -t knot-guard -- "Notice executing $cmd_str for $uname: $cmd_out"
-    fi
-  else
-    if ! cmd_out="$(sudo -u "$uname" XDG_RUNTIME_DIR="/run/user/$uid" "$@" 2>&1)"; then
-      logger -t knot-guard -- "Notice executing $cmd_str for $uname: $cmd_out"
+  local role="$3"
+  local role_changed="$4"
+  local batch_script='
+set -euo pipefail
+role="$1"
+role_changed="$2"
+
+load_state() {
+  systemctl --user show -p LoadState --value "$1" 2>&1
+}
+
+start_if_loaded() {
+  local noblock=""
+  if [ "${1:-}" = "--no-block" ]; then
+    noblock="--no-block"
+    shift
+  fi
+  local unit="$1"
+  local ls=""
+  if ! ls="$(load_state "$unit")"; then
+    return 0
+  fi
+  if [ "$ls" = "loaded" ]; then
+    if [ -n "$noblock" ]; then
+      systemctl --user start --no-block "$unit"
+    else
+      systemctl --user start "$unit"
     fi
   fi
 }
 
+restart_or_start_if_loaded() {
+  local unit="$1"
+  local ls=""
+  if ! ls="$(load_state "$unit")"; then
+    return 0
+  fi
+  if [ "$ls" = "loaded" ]; then
+    if [ "$role_changed" = "1" ]; then
+      systemctl --user restart "$unit"
+    else
+      systemctl --user start "$unit"
+    fi
+  fi
+}
+
+stop_if_active() {
+  local unit="$1"
+  local ls=""
+  if ! ls="$(load_state "$unit")"; then
+    return 0
+  fi
+  if [ "$ls" = "loaded" ] && systemctl --user is-active --quiet "$unit"; then
+    systemctl --user stop "$unit"
+  fi
+}
+
+disable_if_enabled() {
+  local unit="$1"
+  local ls=""
+  if ! ls="$(load_state "$unit")"; then
+    return 0
+  fi
+  if [ "$ls" = "loaded" ] && systemctl --user is-enabled --quiet "$unit"; then
+    systemctl --user disable --now "$unit"
+  fi
+}
+
+case "$role" in
+  anchor)
+    restart_or_start_if_loaded knot-deskflow.service
+    start_if_loaded knot-stripd.service
+    start_if_loaded knot-kdeconnect-reconcile.timer
+    start_if_loaded --no-block knot-kdeconnect-reconcile.service
+    start_if_loaded knot-autologin-reconcile.timer
+    ;;
+  strand)
+    restart_or_start_if_loaded knot-deskflow.service
+    disable_if_enabled knot-stripd.service
+    stop_if_active knot-stripd.service
+    start_if_loaded knot-kdeconnect-reconcile.timer
+    start_if_loaded --no-block knot-kdeconnect-reconcile.service
+    stop_if_active knot-autologin-reconcile.timer
+    stop_if_active knot-autologin-reconcile.service
+    ;;
+  standalone)
+    stop_if_active knot-deskflow.service
+    stop_if_active knot-stripd.service
+    stop_if_active knot-kdeconnect-reconcile.timer
+    stop_if_active knot-kdeconnect-reconcile.service
+    stop_if_active knot-autologin-reconcile.timer
+    stop_if_active knot-autologin-reconcile.service
+    ;;
+esac
+'
+  local cmd_out=""
+  if [ "$(id -u)" -eq "$uid" ]; then
+    if ! cmd_out="$(bash -c "$batch_script" _ "$role" "$role_changed" 2>&1)"; then
+      logger -t knot-guard -- "Notice reconciling user services ($role) for $uname: $cmd_out"
+      return 1
+    fi
+  else
+    if ! cmd_out="$(sudo -u "$uname" XDG_RUNTIME_DIR="/run/user/$uid" bash -c "$batch_script" _ "$role" "$role_changed" 2>&1)"; then
+      logger -t knot-guard -- "Notice reconciling user services ($role) for $uname: $cmd_out"
+      return 1
+    fi
+  fi
+  return 0
+}
+
 dispatch_user_services() {
   local role="$1" # "anchor", "strand", or "standalone"
+  local active_swarm="${2:-none}"
   local prev_role=""
   if [ -r "$STATE_DIR/active_role" ]; then
     prev_role="$(tr -d '[:space:]' < "$STATE_DIR/active_role")"
   fi
-  echo "$role" > "$STATE_DIR/active_role"
+  local role_changed="0"
+  if [ "$prev_role" != "$role" ]; then
+    role_changed="1"
+    echo "$role" > "$STATE_DIR/active_role"
+  fi
 
   local uids=""
   for udir in /run/user/*; do
@@ -328,39 +444,22 @@ dispatch_user_services() {
   for u in $uids; do
     local uname=""
     if uname="$(id -nu "$u" 2>&1)"; then
-      case "$role" in
-        anchor)
-          if [ "$prev_role" != "anchor" ]; then
-            run_user_service_cmd "$u" "$uname" systemctl --user restart knot-deskflow.service
-          else
-            run_user_service_cmd "$u" "$uname" systemctl --user start knot-deskflow.service
-          fi
-          run_user_service_cmd "$u" "$uname" systemctl --user start knot-stripd.service
-          run_user_service_cmd "$u" "$uname" systemctl --user start knot-kdeconnect-reconcile.timer
-          run_user_service_cmd "$u" "$uname" systemctl --user start --no-block knot-kdeconnect-reconcile.service
-          run_user_service_cmd "$u" "$uname" systemctl --user start knot-autologin-reconcile.timer
-          ;;
-        strand)
-          if [ "$prev_role" != "strand" ]; then
-            run_user_service_cmd "$u" "$uname" systemctl --user restart knot-deskflow.service
-          else
-            run_user_service_cmd "$u" "$uname" systemctl --user start knot-deskflow.service
-          fi
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-stripd.service
-          run_user_service_cmd "$u" "$uname" systemctl --user start knot-kdeconnect-reconcile.timer
-          run_user_service_cmd "$u" "$uname" systemctl --user start --no-block knot-kdeconnect-reconcile.service
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-autologin-reconcile.timer
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-autologin-reconcile.service
-          ;;
-        standalone)
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-deskflow.service
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-stripd.service
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-kdeconnect-reconcile.timer
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-kdeconnect-reconcile.service
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-autologin-reconcile.timer
-          run_user_service_cmd "$u" "$uname" systemctl --user stop knot-autologin-reconcile.service
-          ;;
-      esac
+      local session_id="unknown"
+      if [ -d "/run/user/$u" ]; then
+        session_id="$(stat -c '%d:%i:%W' "/run/user/$u")"
+      fi
+      local desired_state="${active_swarm}:${role}:${session_id}"
+      local state_file="$STATE_DIR/applied_state_${u}"
+      local applied_state=""
+      if [ -r "$state_file" ]; then
+        applied_state="$(tr -d '[:space:]' < "$state_file")"
+      fi
+      if [ "$applied_state" = "$desired_state" ]; then
+        continue
+      fi
+      if reconcile_user_services_batched "$u" "$uname" "$role" "$role_changed"; then
+        echo "$desired_state" > "$state_file"
+      fi
     fi
   done
 }
@@ -393,7 +492,7 @@ reconcile_state() {
     # Dynamic role orchestration (Anchor Server vs Strand Client)
     if is_local_anchor "$active_swarm"; then
       logger -t knot-guard "Node is ANCHOR for swarm [$active_swarm]. Orchestrating Deskflow Server."
-      dispatch_user_services "anchor"
+      dispatch_user_services "anchor" "$active_swarm"
     else
       logger -t knot-guard "Node is STRAND for swarm [$active_swarm]. Checking autologin status."
       # Trigger autologin check and synchronous login if Anchor is UP & UNLOCKED
@@ -413,7 +512,7 @@ reconcile_state() {
           logger -t knot-guard "Autologin check notice: $auto_out"
         fi
       fi
-      dispatch_user_services "strand"
+      dispatch_user_services "strand" "$active_swarm"
     fi
   else
     sync_active_swarm "none"
@@ -435,7 +534,7 @@ reconcile_state() {
     fi
 
     # 3. Stop Deskflow & mesh services across all sessions
-    dispatch_user_services "standalone"
+    dispatch_user_services "standalone" "none"
   fi
 }
 

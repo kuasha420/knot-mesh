@@ -254,10 +254,117 @@ except Exception as e:
   deskflow_compile_server_config "$(deskflow_get_lock)"
 }
 
+_deskflow_find_topology_file() {
+  local home="${1:-}"
+  if [ -z "$home" ]; then
+    home="$(knot_detect_user_home)"
+  fi
+  local active_swarm=""
+  active_swarm="$(knot_get_active_swarm)"
+  if [ -n "$active_swarm" ] && [ "$active_swarm" != "none" ]; then
+    if [ -e "$home/.config/knot/swarms/${active_swarm}/topology.json" ]; then
+      echo "$home/.config/knot/swarms/${active_swarm}/topology.json"
+      return 0
+    elif [ -e "/etc/knot/swarms.d/${active_swarm}/topology.json" ]; then
+      echo "/etc/knot/swarms.d/${active_swarm}/topology.json"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+_deskflow_read_topology_lock() {
+  local topo_file="$1"
+  if [ ! -r "$topo_file" ]; then
+    return 1
+  fi
+  local topo_locked=""
+  if topo_locked="$(python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, dict) and isinstance(data.get("locked"), bool):
+        print("locked" if data["locked"] else "unlocked")
+except Exception as e:
+    sys.stderr.write(f"Notice: unable to read locked state from {sys.argv[1]}: {e}\n")
+' "$topo_file")"; then
+    if [ "$topo_locked" = "locked" ] || [ "$topo_locked" = "unlocked" ]; then
+      echo "$topo_locked"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+_deskflow_write_topology_lock() {
+  local target_state="$1"
+  local home="${2:-}"
+  if [ -z "$home" ]; then
+    home="$(knot_detect_user_home)"
+  fi
+  local topo_file=""
+  if ! topo_file="$(_deskflow_find_topology_file "$home")"; then
+    return 0
+  fi
+  if [ ! -f "$topo_file" ] || [ ! -w "$topo_file" ]; then
+    return 0
+  fi
+  local topo_dir=""
+  topo_dir="$(dirname "$topo_file")"
+  if [ ! -w "$topo_dir" ]; then
+    return 0
+  fi
+  local locked_bool="false"
+  if [ "$target_state" = "locked" ]; then
+    locked_bool="true"
+  fi
+  local py_err=""
+  if ! py_err="$(python3 -c '
+import json, os, stat, sys, tempfile
+path = sys.argv[1]
+locked = sys.argv[2] == "true"
+with open(path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+if not isinstance(data, dict):
+    raise ValueError(f"Expected JSON object in {path}")
+if data.get("locked") is locked:
+    sys.exit(0)
+data["locked"] = locked
+mode = stat.S_IMODE(os.stat(path).st_mode)
+parent = os.path.dirname(os.path.abspath(path))
+fd, tmp_path = tempfile.mkstemp(prefix=".topology.", suffix=".tmp", dir=parent)
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp_path, mode)
+    os.replace(tmp_path, path)
+except Exception:
+    if os.path.exists(tmp_path):
+        os.unlink(tmp_path)
+    raise
+' "$topo_file" "$locked_bool" 2>&1)"; then
+    knot_log_warn "Failed to persist KVM lock state to $topo_file: $py_err"
+    return 1
+  fi
+  return 0
+}
+
 deskflow_get_lock() {
   local home
   home="$(knot_detect_user_home)"
   local state_file="$home/.local/state/knot/kvm_lock"
+  local topo_file=""
+  if topo_file="$(_deskflow_find_topology_file "$home")"; then
+    local topo_locked=""
+    if topo_locked="$(_deskflow_read_topology_lock "$topo_file")"; then
+      echo "$topo_locked"
+      return 0
+    fi
+  fi
   if [ -f "$state_file" ] && [ "$(cat "$state_file")" = "locked" ]; then
     echo "locked"
   else
@@ -304,7 +411,11 @@ deskflow_set_lock() {
       ;;
   esac
 
-  echo "$target_state" > "$state_file"
+  local tmp_state_file=""
+  tmp_state_file="$(mktemp "$state_dir/.kvm_lock.XXXXXX")"
+  echo "$target_state" > "$tmp_state_file"
+  mv -f "$tmp_state_file" "$state_file"
+  _deskflow_write_topology_lock "$target_state" "$home"
 
   if [ "$target_state" = "locked" ]; then
     deskflow_write_server_conf "locked"
@@ -614,11 +725,14 @@ Logfile=
 Sound=
 NOTIFY_EOF
 
-  if command -v flatpak >/dev/null; then
-    flatpak permission-set kde-authorized remote-desktop "" yes
-    flatpak permission-set kde-authorized remote-desktop org.deskflow.deskflow yes
-    flatpak permission-set kde-authorized remote-desktop deskflow yes
-    flatpak permission-set kde-authorized remote-desktop deskflow-core yes
+  if command -v flatpak >/dev/null && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    local fp_apps=""
+    if fp_apps="$(flatpak list --app 2>&1)" && grep -qiE '(deskflow|input[_-]?leap)' <<< "$fp_apps"; then
+      flatpak permission-set kde-authorized remote-desktop "" yes
+      flatpak permission-set kde-authorized remote-desktop org.deskflow.deskflow yes
+      flatpak permission-set kde-authorized remote-desktop deskflow yes
+      flatpak permission-set kde-authorized remote-desktop deskflow-core yes
+    fi
   fi
 
   # 4. Configure TLS certificates & mutual fingerprint trust across mesh
@@ -859,7 +973,23 @@ if [ "$IS_ANCHOR" -eq 1 ]; then
   done
 
   LOCK_MODE="unlocked"
-  if [ -r "$HOME/.local/state/knot/kvm_lock" ] && [ "$(cat "$HOME/.local/state/knot/kvm_lock")" = "locked" ]; then
+  if [ -n "$TOPO_FILE" ] && [ -r "$TOPO_FILE" ]; then
+    topo_locked="$(python3 -c '
+import json, sys
+try:
+    with open(sys.argv[1], "r", encoding="utf-8") as f:
+        data = json.load(f)
+    if isinstance(data, dict) and isinstance(data.get("locked"), bool):
+        print("locked" if data["locked"] else "unlocked")
+except Exception as e:
+    sys.stderr.write(f"Notice: unable to read locked state from {sys.argv[1]}: {e}\n")
+' "$TOPO_FILE")"
+    if [ "$topo_locked" = "locked" ] || [ "$topo_locked" = "unlocked" ]; then
+      LOCK_MODE="$topo_locked"
+    elif [ -r "$HOME/.local/state/knot/kvm_lock" ] && [ "$(cat "$HOME/.local/state/knot/kvm_lock")" = "locked" ]; then
+      LOCK_MODE="locked"
+    fi
+  elif [ -r "$HOME/.local/state/knot/kvm_lock" ] && [ "$(cat "$HOME/.local/state/knot/kvm_lock")" = "locked" ]; then
     LOCK_MODE="locked"
   fi
   MUTE_ARGS=()

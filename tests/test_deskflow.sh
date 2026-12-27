@@ -142,10 +142,30 @@ PATH="$SYMLINK_DIR:$PATH" env -u KNOT_ROOT "$RUNNER" >/dev/null
 test -f "$CONF_FILE"
 echo "  -> Client/server runner modes, mute & symlink KNOT_ROOT discovery: OK"
 
-echo "=== [3/4] deskflow_set_lock State Transitions & flock Debounce ==="
+echo "=== [3/4] deskflow_set_lock State Transitions, topology.json SSOT & flock Debounce ==="
+TOPO_FILE="$HOME/.config/knot/swarms/testswarm/topology.json"
 echo "unlocked" > "$HOME/.local/state/knot/kvm_lock"
 deskflow_set_lock "locked" && [ "$(deskflow_get_lock)" = "locked" ]
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d.get("locked") is True, f"expected True, got {d!r}"' "$TOPO_FILE"
+
 deskflow_set_lock "toggle" && [ "$(deskflow_get_lock)" = "unlocked" ]
+python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); assert d.get("locked") is False, f"expected False, got {d!r}"' "$TOPO_FILE"
+
+# Strand SSOT: topology.json["locked"] overrides stale opposite local kvm_lock
+echo "unlocked" > "$HOME/.local/state/knot/kvm_lock"
+python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["locked"] = True; json.dump(d, open(p, "w"))' "$TOPO_FILE"
+[ "$(deskflow_get_lock)" = "locked" ]
+
+echo "locked" > "$HOME/.local/state/knot/kvm_lock"
+python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["locked"] = False; json.dump(d, open(p, "w"))' "$TOPO_FILE"
+[ "$(deskflow_get_lock)" = "unlocked" ]
+
+# Fallback: missing "locked" key falls back to local kvm_lock
+python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d.pop("locked", None); json.dump(d, open(p, "w"))' "$TOPO_FILE"
+echo "locked" > "$HOME/.local/state/knot/kvm_lock"
+[ "$(deskflow_get_lock)" = "locked" ]
+echo "unlocked" > "$HOME/.local/state/knot/kvm_lock"
+[ "$(deskflow_get_lock)" = "unlocked" ]
 
 inv_rc=0
 inv_out="$(deskflow_set_lock "invalid_state_xyz" 2>&1)" || inv_rc=$?
@@ -157,7 +177,7 @@ deskflow_set_lock "locked"
 [ "$(deskflow_get_lock)" = "unlocked" ]
 flock -u 9
 exec 9>&-
-echo "  -> State transitions, invalid rejection & flock debounce: OK"
+echo "  -> State transitions, topology.json SSOT, invalid rejection & flock debounce: OK"
 
 echo "=== [4/4] Deskflow TLS Cert-Drift Backup, Repair & doctor_check_local ==="
 TLS_ROOT="$TMP_DIR/tls"
