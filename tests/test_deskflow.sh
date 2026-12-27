@@ -58,9 +58,53 @@ printf '#!/usr/bin/env bash\nset -euo pipefail\necho "64 bytes from 127.0.0.1: i
 cat << 'EOF' > "$MOCK_BIN/systemctl"
 #!/usr/bin/env bash
 set -euo pipefail
+if [ -n "${MOCK_SYSTEMCTL_LOG:-}" ]; then
+  printf '%s\n' "$*" >> "$MOCK_SYSTEMCTL_LOG"
+fi
 for arg in "$@"; do
-  case "$arg" in is-active) echo "active"; exit 0 ;; is-enabled) echo "enabled"; exit 0 ;; esac
+  case "$arg" in
+    is-active) echo "active"; exit 0 ;;
+    is-enabled) echo "enabled"; exit 0 ;;
+    list-unit-files) echo "plasma-xdg-desktop-portal-kde.service enabled"; exit 0 ;;
+    restart)
+      if [ -n "${MOCK_PORTAL_HEALED_MARKER:-}" ] && [[ "$*" == *"xdg-desktop-portal.service"* ]]; then
+        touch "$MOCK_PORTAL_HEALED_MARKER"
+      fi
+      exit 0
+      ;;
+  esac
 done
+exit 0
+EOF
+cat << 'EOF' > "$MOCK_BIN/pgrep"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -n "${MOCK_PROC_LOG:-}" ]; then
+  printf 'pgrep %s\n' "$*" >> "$MOCK_PROC_LOG"
+fi
+echo "999999"
+exit 0
+EOF
+cat << 'EOF' > "$MOCK_BIN/pkill"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -n "${MOCK_PROC_LOG:-}" ]; then
+  printf 'pkill %s\n' "$*" >> "$MOCK_PROC_LOG"
+fi
+exit 0
+EOF
+cat << 'EOF' > "$MOCK_BIN/busctl"
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == *"org.freedesktop.impl.portal.desktop.kde"* ]]; then
+  echo "u ${MOCK_PORTAL_BE_VER:-2}"
+  exit 0
+fi
+if [ -n "${MOCK_PORTAL_HEALED_MARKER:-}" ] && [ -f "$MOCK_PORTAL_HEALED_MARKER" ]; then
+  echo "u 2"
+  exit 0
+fi
+echo "u ${MOCK_PORTAL_FE_VER:-2}"
 exit 0
 EOF
 cat << 'EOF' > "$MOCK_BIN/gdbus"
@@ -107,11 +151,17 @@ chmod +x "$MOCK_BIN/knot"
 echo "none" > "$HOME/.local/state/knot/active_swarm"
 standalone_out="$("$RUNNER")"
 echo "$standalone_out" | grep -q "Active swarm is none"
-"$RUNNER" stop >/dev/null
+PROC_LOG="$TMP_DIR/proc.log"
+MOCK_PROC_LOG="$PROC_LOG" "$RUNNER" stop >/dev/null
+grep -qF "pkill -f deskflow-core" "$PROC_LOG"
 
 echo "testswarm" > "$HOME/.local/state/knot/active_swarm"
 printf 'ANCHOR_ID="desktop"\nANCHOR_HOST="test-anchor"\nSWARM_NAME="Test Swarm"\n' > "$HOME/.config/knot/swarms/testswarm/swarm.conf"
-"$RUNNER" >/dev/null
+PORTAL_SYS_LOG="$TMP_DIR/portal_sys.log"
+PORTAL_HEALED="$TMP_DIR/portal_healed"
+MOCK_PORTAL_FE_VER=1 MOCK_PORTAL_BE_VER=2 MOCK_SYSTEMCTL_LOG="$PORTAL_SYS_LOG" MOCK_PORTAL_HEALED_MARKER="$PORTAL_HEALED" "$RUNNER" >/dev/null
+grep -qF "restart xdg-desktop-portal.service" "$PORTAL_SYS_LOG"
+test -f "$PORTAL_HEALED"
 grep -q "remoteHost=10.0.0.42" "$HOME/.config/Deskflow/Deskflow.conf"
 
 # Server mode: unlocked -> locked -> muted -> KNOT_ROOT unset via symlink

@@ -861,22 +861,33 @@ if [ "$ACTIVE_SWARM" = "none" ] || [ -z "$ACTIVE_SWARM" ]; then
   exit 0
 fi
 
-# Self-healing preflight: Ensure RemoteDesktop portal interface is available
-has_rd() {
+# Self-healing preflight: Ensure RemoteDesktop and InputCapture v2 (when KDE backend exposes v2) are active
+portal_ready() {
   if command -v gdbus >/dev/null; then
     local out=""
-    if out="$(gdbus introspect --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop 2>&1)"; then
-      if [[ "$out" == *"interface org.freedesktop.portal.RemoteDesktop"* ]]; then
-        return 0
+    if ! out="$(gdbus introspect --session --dest org.freedesktop.portal.Desktop --object-path /org/freedesktop/portal/desktop 2>&1)"; then
+      return 1
+    fi
+    if [[ "$out" != *"interface org.freedesktop.portal.RemoteDesktop"* ]]; then
+      return 1
+    fi
+    if command -v busctl >/dev/null; then
+      local be_ver="" fe_ver=""
+      if be_ver="$(busctl --user get-property org.freedesktop.impl.portal.desktop.kde /org/freedesktop/portal/desktop org.freedesktop.impl.portal.InputCapture version 2>&1)" && [[ "$be_ver" =~ ^u[[:space:]]+([0-9]+)$ ]]; then
+        if [ "${BASH_REMATCH[1]}" -ge 2 ]; then
+          if ! fe_ver="$(busctl --user get-property org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.InputCapture version 2>&1)" || ! [[ "$fe_ver" =~ ^u[[:space:]]+([0-9]+)$ ]] || [ "${BASH_REMATCH[1]}" -lt 2 ]; then
+            return 1
+          fi
+        fi
       fi
     fi
-    return 1
+    return 0
   else
     return 0
   fi
 }
 
-if ! has_rd; then
+if ! portal_ready; then
   if systemctl --user list-unit-files plasma-xdg-desktop-portal-kde.service 2>&1 | grep -q plasma-xdg-desktop-portal-kde; then
     mkdir -p "$HOME/.config/systemd/user/graphical-session.target.wants"
     ln -sf /usr/lib/systemd/user/plasma-xdg-desktop-portal-kde.service "$HOME/.config/systemd/user/graphical-session.target.wants/"
@@ -884,7 +895,7 @@ if ! has_rd; then
     systemctl --user start plasma-xdg-desktop-portal-kde.service
     systemctl --user restart xdg-desktop-portal.service
     for _ in {1..15}; do
-      if has_rd; then break; fi
+      if portal_ready; then break; fi
       sleep 0.2
     done
   fi

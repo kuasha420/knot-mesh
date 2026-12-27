@@ -36,11 +36,12 @@ SANDBOX_ROOT="$(mktemp -d)"
 trap 'rm -rf "$SANDBOX_ROOT"' EXIT
 export PYTHONDONTWRITEBYTECODE=1
 
-# Hermetic guard: prevent any test suite from invoking host sudo and mutating /etc or /usr
+# Hermetic guard: prevent any test suite from invoking host sudo or killing live host processes
 GUARD_BIN="$SANDBOX_ROOT/guard_bin"
 mkdir -p "$GUARD_BIN"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$GUARD_BIN/sudo"
-chmod +x "$GUARD_BIN/sudo"
+printf '#!/usr/bin/env bash\necho "HERMETIC GUARD: unmocked pkill blocked ($*)" >&2\nexit 1\n' > "$GUARD_BIN/pkill"
+chmod +x "$GUARD_BIN/sudo" "$GUARD_BIN/pkill"
 export PATH="$GUARD_BIN:$PATH"
 
 TOTAL_PASS=0

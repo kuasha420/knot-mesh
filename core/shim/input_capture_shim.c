@@ -133,12 +133,59 @@ static void on_session_created(GObject *source, GAsyncResult *res, gpointer user
     xdp_input_capture_session_start(session, ctx->parent, ctx->capabilities, ctx->cancellable, on_session_started, ctx);
 }
 
+static void register_portal_app_id(void) {
+    static gboolean attempted = FALSE;
+    if (attempted) return;
+    attempted = TRUE;
+
+    const char *app_id = getenv("XDG_DESKTOP_PORTAL_APP_ID");
+    if (!app_id || app_id[0] == '\0') {
+        app_id = "org.deskflow.deskflow";
+    }
+
+    GError *error = NULL;
+    GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &error);
+    if (!bus) {
+        fprintf(stderr, "[knot-shim] Registry.Register skipped (no session bus): %s\n",
+                error ? error->message : "unknown");
+        g_clear_error(&error);
+        return;
+    }
+
+    GVariantBuilder opts;
+    g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
+    GVariant *reply = g_dbus_connection_call_sync(
+        bus,
+        "org.freedesktop.portal.Desktop",
+        "/org/freedesktop/portal/desktop",
+        "org.freedesktop.host.portal.Registry",
+        "Register",
+        g_variant_new("(sa{sv})", app_id, &opts),
+        NULL,
+        G_DBUS_CALL_FLAGS_NONE,
+        1000,
+        NULL,
+        &error
+    );
+
+    if (!reply) {
+        fprintf(stderr, "[knot-shim] Registry.Register(%s) notice: %s\n",
+                app_id, error ? error->message : "unknown");
+        g_clear_error(&error);
+    } else {
+        fprintf(stderr, "[knot-shim] Registered portal app_id: %s\n", app_id);
+        g_variant_unref(reply);
+    }
+    g_object_unref(bus);
+}
+
 void xdp_portal_create_input_capture_session(XdpPortal *portal,
                                              XdpParent *parent,
                                              XdpInputCapability capabilities,
                                              GCancellable *cancellable,
                                              GAsyncReadyCallback callback,
                                              gpointer data) {
+    register_portal_app_id();
     fprintf(stderr, "[knot-shim] Intercepted xdp_portal_create_input_capture_session, upgrading to API 2 with persistence...\n");
     ShimContext *ctx = g_new0(ShimContext, 1);
     ctx->portal = portal;
