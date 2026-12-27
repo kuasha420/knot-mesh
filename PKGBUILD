@@ -1,6 +1,6 @@
 # Maintainer: Arafat Zahan <kuasha420>
 pkgname=knot-mesh
-pkgver=1.0.0.rc6
+pkgver=1.0.0.rc7
 pkgrel=1
 pkgdesc="Arch/Wayland spatial KVM, virtual monitor, and LAN hardware mesh (Agyis ecosystem)"
 arch=('any')
@@ -35,14 +35,14 @@ optdepends=(
     'pipewire: Low-latency multimedia and DMA-BUF screencasting substrate for KRdp'
     'wireplumber: Session management for PipeWire'
 )
-source=("knot-mesh-${pkgver}.tar.gz::https://github.com/kuasha420/knot-mesh/archive/refs/tags/v1.0.0-rc6.tar.gz")
+source=("knot-mesh-${pkgver}.tar.gz::https://github.com/kuasha420/knot-mesh/archive/refs/tags/v1.0.0-rc7.tar.gz")
 sha256sums=('SKIP')
 
 package() {
     if [ -d "${srcdir}/${pkgname}-${pkgver}" ]; then
         cd "${srcdir}/${pkgname}-${pkgver}"
-    elif [ -d "${srcdir}/${pkgname}-1.0.0-rc6" ]; then
-        cd "${srcdir}/${pkgname}-1.0.0-rc6"
+    elif [ -d "${srcdir}/${pkgname}-1.0.0-rc7" ]; then
+        cd "${srcdir}/${pkgname}-1.0.0-rc7"
     else
         cd "${srcdir}"
     fi

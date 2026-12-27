@@ -8,7 +8,7 @@ source "$KNOT_ROOT/core/lib.sh"
 if [ -r "$KNOT_ROOT/VERSION" ]; then
   KNOT_VERSION="$(tr -d '[:space:]' < "$KNOT_ROOT/VERSION")"
 fi
-KNOT_VERSION="${KNOT_VERSION:-1.0.0-rc6}"
+KNOT_VERSION="${KNOT_VERSION:-1.0.0-rc7}"
 export KNOT_VERSION
 source "$KNOT_ROOT/core/modules/ssh.sh"
 source "$KNOT_ROOT/core/modules/firewall.sh"
@@ -1883,7 +1883,7 @@ cmd_update() {
   fi
 
   if [ "$target" = "local" ]; then
-    local local_ver="${KNOT_VERSION:-1.0.0-rc6}"
+    local local_ver="${KNOT_VERSION:-1.0.0-rc7}"
     knot_log_info "Checking for latest Knot Mesh release (current: v${local_ver})..."
 
     local remote_tag=""
@@ -2147,7 +2147,7 @@ case "${1:-}" in
     cmd_update "$@"
     ;;
   -v|--version|version)
-    echo "knot-mesh version ${KNOT_VERSION:-1.0.0-rc6}"
+    echo "knot-mesh version ${KNOT_VERSION:-1.0.0-rc7}"
     ;;
   onboard)
     shift

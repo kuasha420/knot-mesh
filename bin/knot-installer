@@ -12,7 +12,7 @@ fi
 if [ -r "$KNOT_ROOT/VERSION" ]; then
   KNOT_VERSION="$(tr -d '[:space:]' < "$KNOT_ROOT/VERSION")"
 fi
-KNOT_VERSION="${KNOT_VERSION:-1.0.0-rc6}"
+KNOT_VERSION="${KNOT_VERSION:-1.0.0-rc7}"
 export KNOT_VERSION
 
 # Color constants
@@ -849,7 +849,7 @@ main() {
       cmd_uninstall "$@"
       ;;
     -v|--version|version)
-      echo "knot-mesh version ${KNOT_VERSION:-1.0.0-rc6}"
+      echo "knot-mesh version ${KNOT_VERSION:-1.0.0-rc7}"
       ;;
     -h|--help|help)
       usage
