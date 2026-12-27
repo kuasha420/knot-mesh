@@ -167,8 +167,9 @@ kdeconnect_configure_custom_devices() {
   local joined_ips
   joined_ips="$(IFS=,; echo "${peer_ips[*]}")"
 
-  # Safe atomic INI injection preserving existing entries and case
-  python3 - << PY_INI
+  # Safe atomic INI reconciliation to authoritative deduplicated mesh peer IPs
+  local written_ips
+  written_ips="$(python3 - << PY_INI
 import configparser
 import os
 
@@ -185,16 +186,13 @@ if os.path.isfile(cfg_file):
 if not config.has_section("General"):
     config.add_section("General")
 
-existing_ips = []
-if config.has_option("General", "customDevices"):
-    cur = config.get("General", "customDevices")
-    existing_ips = [x.strip() for x in cur.split(",") if x.strip()]
-
+reconciled_ips = []
 for ip in new_ips:
-    if ip not in existing_ips:
-        existing_ips.append(ip)
+    if ip not in reconciled_ips:
+        reconciled_ips.append(ip)
 
-config.set("General", "customDevices", ",".join(existing_ips))
+written = ",".join(reconciled_ips)
+config.set("General", "customDevices", written)
 if not config.has_option("General", "keyAlgorithm"):
     config.set("General", "keyAlgorithm", "EC")
 
@@ -204,9 +202,11 @@ tmp_file = cfg_file + ".tmp"
 with open(tmp_file, "w") as f:
     config.write(f, space_around_delimiters=False)
 os.replace(tmp_file, cfg_file)
+print(written)
 PY_INI
+)"
 
-  knot_log_ok "KDE Connect customDevices atomically configured ($joined_ips) on $my_host"
+  knot_log_ok "KDE Connect customDevices atomically reconciled ($written_ips) on $my_host"
 }
 
 kdeconnect_status() {

@@ -18,6 +18,28 @@ doc_warn() { echo -e "  ${C_YELLOW}[!] WARN${C_RESET} $*"; }
 doc_fail() { echo -e "  ${C_RED}[✗] FAIL${C_RESET} $*"; }
 doc_info() { echo -e "  ${C_CYAN}[i] INFO${C_RESET} $*"; }
 
+# Detect whether Deskflow is installed natively on the host
+_doctor_has_native_deskflow() {
+  if [ -x /usr/bin/deskflow ] || [ -x /usr/bin/deskflow-core ] || command -v deskflow-core >/dev/null || command -v deskflow >/dev/null; then
+    return 0
+  fi
+  return 1
+}
+
+# Detect whether a Deskflow or Input-Leap Flatpak application is installed
+_doctor_has_deskflow_flatpak() {
+  if ! command -v flatpak >/dev/null; then
+    return 1
+  fi
+  local fp_apps=""
+  if fp_apps="$(flatpak list --app 2>&1)"; then
+    if grep -qiE '(deskflow|input[_-]?leap)' <<< "$fp_apps"; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
 # ------------------------------------------------------------------------------
 # Diagnostic Check: Local Node
 # ------------------------------------------------------------------------------
@@ -168,16 +190,25 @@ doctor_check_local() {
   fi
 
   # Flatpak permissions
-  if command -v flatpak >/dev/null; then
-    local flatpak_out=""
-    if flatpak_out="$(flatpak permissions 2>&1)"; then
-      if echo "$flatpak_out" | grep -qE "kde-authorized[[:space:]]+remote-desktop"; then
-        doc_ok "Flatpak kde-authorized remote-desktop permission is granted"
+  if _doctor_has_deskflow_flatpak; then
+    if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+      doc_info "Skipping Flatpak kde-authorized permission check (DBUS_SESSION_BUS_ADDRESS unset)"
+    else
+      local flatpak_out=""
+      if flatpak_out="$(flatpak permissions kde-authorized 2>&1)"; then
+        if grep -qE "kde-authorized[[:space:]]+remote-desktop" <<< "$flatpak_out"; then
+          doc_ok "Flatpak kde-authorized remote-desktop permission is granted"
+        else
+          doc_warn "Flatpak kde-authorized remote-desktop permission not set"
+          warnings=$((warnings + 1))
+        fi
       else
-        doc_warn "Flatpak kde-authorized remote-desktop permission not set"
+        doc_warn "Could not query Flatpak kde-authorized permissions: $flatpak_out"
         warnings=$((warnings + 1))
       fi
     fi
+  elif _doctor_has_native_deskflow; then
+    doc_ok "Native Deskflow detected; Flatpak kde-authorized remote-desktop permission not required"
   fi
 
   # 3. KVM (Deskflow) Service & Socket State
@@ -914,12 +945,16 @@ doctor_repair_local() {
     sleep 2
   fi
 
-  # 3. Flatpak Remote Desktop Permissions
-  if command -v flatpak >/dev/null; then
-    flatpak permission-set kde-authorized remote-desktop "" yes
-    flatpak permission-set kde-authorized remote-desktop org.deskflow.deskflow yes
-    flatpak permission-set kde-authorized remote-desktop deskflow yes
-    flatpak permission-set kde-authorized remote-desktop deskflow-core yes
+  # 3. Flatpak Remote Desktop Permissions (only when Deskflow/Input-Leap Flatpak is installed)
+  if _doctor_has_deskflow_flatpak; then
+    if [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+      flatpak permission-set kde-authorized remote-desktop "" yes
+      flatpak permission-set kde-authorized remote-desktop org.deskflow.deskflow yes
+      flatpak permission-set kde-authorized remote-desktop deskflow yes
+      flatpak permission-set kde-authorized remote-desktop deskflow-core yes
+    else
+      knot_log_info "Skipping Flatpak permission-set (DBUS_SESSION_BUS_ADDRESS unset)"
+    fi
   fi
 
   # 4. Deskflow TLS sync (authoritative fingerprint verification & drift repair via SSH)

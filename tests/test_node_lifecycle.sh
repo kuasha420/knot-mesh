@@ -265,7 +265,7 @@ echo "=== [2/4] Strand Offboard, Alias Parity, Remote Purge & Compact Listing ==
 grep -qF "AAAAC3NzaC1lZDI1NTE5AAAAI_LAPTOP_KEY" "$HOME/.ssh/authorized_keys"
 ! grep -qE "(^|[[:space:]])steamdeck(-jupiter)?:" "$HOME/.config/Deskflow/deskflow-server.conf"
 grep -q "kde-device-steamdeck" "$LOG_DIR/kdeconnect_unpaired.log"
-grep -qF "customDevices=192.168.1.10,192.168.1.30" "$HOME/.config/kdeconnect/config"
+grep -qxF "customDevices=192.168.1.11,192.168.1.30" "$HOME/.config/kdeconnect/config"
 
 python3 - "$TOPO_FILE" << 'PYEOF'
 import json, sys
