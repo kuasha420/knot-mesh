@@ -288,4 +288,123 @@ by_alias = {n["alias"]: n for n in data["nodes"]}
 assert set(by_alias) == {"desktop", "steamdeck"}
 assert len(data["virtual_targets"]) == 2
 PYEOF
-echo "  -> Agyis fleet.json bridge (--if-exists, 0600, merge, --rename, --prune, CLI): OK"
+
+# 6e. List-typed & dict-typed capabilities, empty-list backfill, and non-destructive preservation
+cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/steamdeck.json"
+{"id":"steamdeck","hostname":"deck-node","role":"strand","capabilities":["strand","psl-0000","steamdeck","gpu","battery","handheld"],"port":22,"user":"deck"}
+EOF
+cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/compute-list.json"
+{"id":"compute-list","hostname":"wk-list","role":"strand","capabilities":["strand","gpu","cuda","cpu_16c","ram_64g"],"port":22,"user":"wk"}
+EOF
+cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/compute-dict.json"
+{"id":"compute-dict","hostname":"wk-dict","role":"strand","capabilities":{"gpu":true,"cuda":false,"rocm":true,"battery":true,"vulkan":true},"port":22,"user":"wk"}
+EOF
+
+# Force empty hardware_tags on steamdeck to verify empty-list backfill; keep custom tags on compute-dict
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+p = sys.argv[1]
+data = json.load(open(p, encoding="utf-8"))
+for n in data["nodes"]:
+    if n["alias"] == "steamdeck":
+        n["hardware_tags"] = []
+        n["role"] = "worker"
+data["nodes"].append({
+    "alias": "compute-dict",
+    "ssh_host": "compute-dict",
+    "role": "compute",
+    "hardware_tags": ["custom-card", "manual-tag"],
+    "repo_roots": [],
+    "enabled": True,
+    "is_local": False,
+})
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+PYEOF
+
+swarm_sync_export_agyis_fleet >/dev/null
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+by_alias = {n["alias"]: n for n in data["nodes"]}
+assert by_alias["steamdeck"]["hardware_tags"] == ["gpu", "battery", "handheld"]
+assert by_alias["compute-list"]["role"] == "compute"
+assert by_alias["compute-list"]["hardware_tags"] == ["gpu", "cuda", "cpu_16c", "ram_64g"]
+assert by_alias["compute-dict"]["role"] == "compute"
+assert by_alias["compute-dict"]["hardware_tags"] == ["custom-card", "manual-tag"]
+PYEOF
+
+# Now reset compute-dict hardware_tags to [] and confirm dict-typed backfill (excludes falsy cuda)
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+p = sys.argv[1]
+data = json.load(open(p, encoding="utf-8"))
+for n in data["nodes"]:
+    if n["alias"] == "compute-dict":
+        n["hardware_tags"] = []
+with open(p, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2)
+PYEOF
+swarm_sync_export_agyis_fleet >/dev/null
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+by_alias = {n["alias"]: n for n in data["nodes"]}
+assert by_alias["compute-dict"]["hardware_tags"] == ["gpu", "rocm", "battery", "vulkan"]
+PYEOF
+
+# Also verify fresh export infers handheld role from capabilities when hostname has no handheld keyword
+cat << 'EOF' > "$HOME/.config/knot/swarms/testswarm/nodes/pocket.json"
+{"id":"pocket","hostname":"generic-node","role":"strand","capabilities":["strand","gpu","handheld"],"port":22,"user":"p"}
+EOF
+rm -f "$FLEET_PATH"
+swarm_sync_export_agyis_fleet >/dev/null
+python3 - "$FLEET_PATH" << 'PYEOF'
+import json, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+by_alias = {n["alias"]: n for n in data["nodes"]}
+assert by_alias["pocket"]["role"] == "handheld"
+assert by_alias["pocket"]["hardware_tags"] == ["gpu", "handheld"]
+PYEOF
+rm -f "$HOME/.config/knot/swarms/testswarm/nodes/compute-list.json" \
+      "$HOME/.config/knot/swarms/testswarm/nodes/compute-dict.json" \
+      "$HOME/.config/knot/swarms/testswarm/nodes/pocket.json"
+
+# 6f. Combined 'knot sync --all --dev --fleet' executes BOTH dev sync AND fleet export
+rm -rf "$HOME/.config/agyis"
+mkdir -p "$HOME/.gemini/config" "$HOME/.gemini/antigravity-cli"
+echo '{"userSettings":{"useAiCredits":true,"useG1Credits":true,"themeMode":"THEME_MODE_LIGHT"}}' > "$HOME/.gemini/config/config.json"
+echo '{"useAiCredits":true,"theme":"light"}' > "$HOME/.gemini/antigravity-cli/settings.json"
+echo "dev" > "$HOME/.config/knot/install_type"
+export MOCK_SSH_TARGETS_LOG="$TMP_DIR/targets_dev_fleet.log"
+: > "$MOCK_SSH_TARGETS_LOG"
+export MOCK_REMOTE_HOME="$TMP_DIR/dev_fleet_remote"
+mkdir -p "$MOCK_REMOTE_HOME/Dev/knot-mesh/.git" "$MOCK_REMOTE_HOME/.config/knot"
+echo "dev" > "$MOCK_REMOTE_HOME/.config/knot/install_type"
+"$KNOT_ROOT/bin/knot" sync --all --dev --fleet >/dev/null
+grep -qxF "steamdeck" "$MOCK_SSH_TARGETS_LOG"
+[ -f "$FLEET_PATH" ]
+# Verify Antigravity settings files were NOT mutated by swarm_sync_dev_heal_local
+python3 - "$HOME/.gemini/config/config.json" "$HOME/.gemini/antigravity-cli/settings.json" << 'PYEOF'
+import json, sys
+c1 = json.load(open(sys.argv[1], encoding="utf-8"))
+c2 = json.load(open(sys.argv[2], encoding="utf-8"))
+assert c1["userSettings"]["useAiCredits"] is True
+assert c1["userSettings"]["useG1Credits"] is True
+assert c1["userSettings"]["themeMode"] == "THEME_MODE_LIGHT"
+assert c2["useAiCredits"] is True
+assert c2["theme"] == "light"
+PYEOF
+unset MOCK_SSH_TARGETS_LOG
+
+# 6g. Strand 'knot sync --dev' calls swarm_sync_export_agyis_fleet only once (no duplicate export)
+export HOME="$TMP_DIR/strand_home"
+export KNOT_NODE_ID="laptop"
+mkdir -p "$HOME/.config/knot" "$HOME/.local/state/knot" "$HOME/.config/knot/swarms/testswarm/nodes"
+echo "dev" > "$HOME/.config/knot/install_type"
+FLEET_CALL_COUNT=0
+swarm_sync_strand_pull() { swarm_sync_export_agyis_fleet --if-exists; }
+swarm_sync_export_agyis_fleet() { FLEET_CALL_COUNT=$((FLEET_CALL_COUNT + 1)); }
+swarm_sync_dev "" 0 >/dev/null
+[ "$FLEET_CALL_COUNT" -eq 1 ]
+echo "  -> Agyis fleet.json bridge (--if-exists, 0600, merge, --rename, --prune, caps, --dev --fleet, dedup): OK"

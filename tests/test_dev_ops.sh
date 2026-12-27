@@ -62,9 +62,9 @@ KNOT_ROOT="$MOCK_ROOT" swarm_sync_dev_heal_local >/dev/null
 [ ! -L "$SKILLS_DIR/swarm-council" ] && [ ! -L "$SKILLS_DIR/core-mesh" ]
 [ -L "$SKILLS_DIR/user-custom-skill" ]
 [ ! -f "$HOME/.gemini/config/hooks.json" ]
-grep -q '"useAiCredits": false' "$HOME/.gemini/config/config.json"
-grep -q '"themeMode": "THEME_MODE_DARK"' "$HOME/.gemini/config/config.json"
-echo "  -> Dev heal, knot-mesh symlink, stale symlink pruning & council-only hooks removal: OK"
+grep -q '"useAiCredits":true' "$HOME/.gemini/config/config.json"
+grep -q '"themeMode":"THEME_MODE_LIGHT"' "$HOME/.gemini/config/config.json"
+echo "  -> Dev heal, knot-mesh symlink, stale symlink pruning, hooks cleanup & untouched config.json: OK"
 
 echo "=== [3/4] Ghost __pycache__-Only Skill Directories Are Ignored & Pruned ==="
 mkdir -p "$MOCK_ROOT/runtime/skills/ghost-skill/scripts/__pycache__"

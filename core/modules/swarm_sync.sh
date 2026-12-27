@@ -537,7 +537,21 @@ for alias, m in manifests:
     hostname = str(m.get("hostname") or alias)
     raw_role = str(m.get("role") or "").lower()
     prev = existing_nodes.get(alias, {})
-    caps = m.get("capabilities") if isinstance(m.get("capabilities"), dict) else {}
+    raw_caps = m.get("capabilities")
+    cap_tokens = []
+    if isinstance(raw_caps, dict):
+        for k, v in raw_caps.items():
+            if v and isinstance(k, str):
+                tok = k.strip().lower()
+                if tok and tok not in cap_tokens:
+                    cap_tokens.append(tok)
+    elif isinstance(raw_caps, list):
+        for item in raw_caps:
+            if isinstance(item, str):
+                tok = item.strip().lower()
+                if tok and tok not in cap_tokens:
+                    cap_tokens.append(tok)
+    cap_set = set(cap_tokens)
 
     if raw_role == "anchor" or (detected_anchor and alias == detected_anchor):
         role = "anchor"
@@ -545,14 +559,15 @@ for alias, m in manifests:
         role = prev["role"]
     elif raw_role in valid_roles:
         role = raw_role
-    elif any(k in f"{alias} {hostname}".lower() for k in ("handheld", "deck", "ally", "rog", "steam")):
+    elif "handheld" in cap_set or any(k in f"{alias} {hostname}".lower() for k in ("handheld", "deck", "ally", "rog", "steam")):
         role = "handheld"
-    elif caps.get("gpu") or caps.get("cuda"):
+    elif "gpu" in cap_set or "cuda" in cap_set:
         role = "compute"
     else:
         role = "worker"
 
-    if isinstance(prev.get("hardware_tags"), list):
+    recognized_cap_exact = {"gpu", "cuda", "vulkan", "rocm", "battery", "handheld", "arm", "arm64", "aarch64", "x86_64"}
+    if isinstance(prev.get("hardware_tags"), list) and prev["hardware_tags"]:
         hw_tags = list(prev["hardware_tags"])
     else:
         hw_tags = []
@@ -561,9 +576,9 @@ for alias, m in manifests:
                 hw_tags.append(t)
         if m.get("arch") and str(m["arch"]) not in hw_tags:
             hw_tags.append(str(m["arch"]))
-        for cap_k in ("gpu", "cuda", "battery"):
-            if caps.get(cap_k) and cap_k not in hw_tags:
-                hw_tags.append(cap_k)
+        for tok in cap_tokens:
+            if (tok in recognized_cap_exact or tok.startswith("cpu_") or tok.startswith("ram_")) and tok not in hw_tags:
+                hw_tags.append(tok)
 
     merged = dict(prev)
     merged["alias"] = alias
@@ -700,42 +715,6 @@ swarm_sync_dev_heal_local() {
   # 4. Clean up legacy council_hook.py entries in ~/.gemini/config/hooks.json
   swarm_sync_cleanup_legacy_hooks "$home"
 
-  # 5. Antigravity settings auto-healing
-  python3 - << 'PY_EOF'
-import json, os, sys
-
-home = os.path.expanduser("~")
-p1 = os.path.join(home, ".gemini/config/config.json")
-p2 = os.path.join(home, ".gemini/antigravity-cli/settings.json")
-
-if os.path.exists(p1):
-    try:
-        with open(p1, "r") as f:
-            d = json.load(f)
-        u = d.setdefault("userSettings", {})
-        u["useAiCredits"] = False
-        u["useG1Credits"] = False
-        u["themeMode"] = "THEME_MODE_DARK"
-        with open(p1, "w") as f:
-            json.dump(d, f, indent=2)
-    except Exception as _err:
-        sys.stderr.write(f"Notice: [swarm_sync] Failed updating {p1}: {_err}\n")
-
-if os.path.exists(p2):
-    try:
-        with open(p2, "r") as f:
-            d = json.load(f)
-        d["useAiCredits"] = False
-        d["useG1Credits"] = False
-        d["accepted_latest_terms_of_service"] = True
-        d["theme"] = "dark"
-        d["theme_mode"] = "THEME_MODE_DARK"
-        with open(p2, "w") as f:
-            json.dump(d, f, indent=2)
-    except Exception as _err:
-        sys.stderr.write(f"Notice: [swarm_sync] Failed updating {p2}: {_err}\n")
-PY_EOF
-
   knot_log_ok "Local development environment and Antigravity customizations healed."
   return 0
 }
@@ -815,19 +794,6 @@ if os.path.isfile(hooks_path):
                         json.dump(hdata, f, indent=2)
     except (OSError, ValueError) as _err:
         sys.stderr.write(f"Notice: [swarm_sync] Failed inspecting remote {hooks_path}: {_err}\n")
-p1 = os.path.join(home, ".gemini/config/config.json")
-p2 = os.path.join(home, ".gemini/antigravity-cli/settings.json")
-for p in [p1, p2]:
-    if os.path.exists(p):
-        try:
-            with open(p, "r") as f: d = json.load(f)
-            if "userSettings" in d:
-                d["userSettings"].update({"useAiCredits": False, "useG1Credits": False, "themeMode": "THEME_MODE_DARK"})
-            else:
-                d.update({"useAiCredits": False, "useG1Credits": False, "accepted_latest_terms_of_service": True, "theme": "dark", "theme_mode": "THEME_MODE_DARK"})
-            with open(p, "w") as f: json.dump(d, f, indent=2)
-        except Exception as _err:
-            sys.stderr.write(f"Notice: [swarm_sync] Failed updating remote {p}: {_err}\n")
 PY_INNER
     echo "OK: $DEV_DIR"
   '
@@ -999,7 +965,9 @@ print('\n'.join(res))
     swarm_sync_strand_pull
   fi
 
-  swarm_sync_export_agyis_fleet --if-exists
+  if [ "$is_anchor" -eq 1 ]; then
+    swarm_sync_export_agyis_fleet --if-exists
+  fi
   return 0
 }
 

@@ -88,10 +88,64 @@ exec_h="$("$KNOT_ROOT/bin/knot" exec "$detected_h" 'echo "NID=$KNOT_NODE_ID"')"
 echo "$exec_h" | grep -q "NID=handheld-1"
 echo "  -> Local resolver & knot exec env exports: OK"
 
-echo "=== [4/4] Cross-Node Home Path Normalization ==="
+echo "=== [4/5] Cross-Node Home Path Normalization ==="
 [ "$(knot_path_normalize "/home/user_a/Dev/app" "/home/user_b")" = "/home/user_b/Dev/app" ]
 [ "$(knot_path_normalize "file:///home/user_a/Dev/app" "/home/user_b")" = "file:///home/user_b/Dev/app" ]
 [ "$(knot_path_normalize "~/Dev/app" "/home/user_c")" = "/home/user_c/Dev/app" ]
 [ "$(knot_path_to_portable "/home/user_a/Dev/app")" = "~/Dev/app" ]
 [ "$(knot_path_from_portable "file://~/Dev/app" "/home/user_c")" = "file:///home/user_c/Dev/app" ]
 echo "  -> Cross-node home path normalization: OK"
+
+echo "=== [5/5] Local Strand KVM Status Matching in knot status ==="
+KVM_BIN="$TMP_DIR/kvm_bin"
+mkdir -p "$KVM_BIN"
+cat << 'EOF' > "$KVM_BIN/ssh"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -n "${MOCK_ANCHOR_SS_OUTPUT:-}" ]; then
+  printf '%s\n' "$MOCK_ANCHOR_SS_OUTPUT"
+fi
+exit 0
+EOF
+cat << 'EOF' > "$KVM_BIN/ip"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ "${1:-}" = "-4" ]; then
+  printf '2: wlan0    inet 192.0.2.42/24 brd 192.0.2.255 scope global dynamic wlan0\n'
+fi
+exit 0
+EOF
+cat << 'EOF' > "$KVM_BIN/ss"
+#!/usr/bin/env bash
+set -euo pipefail
+if [ -n "${MOCK_LOCAL_SS_OUTPUT:-}" ]; then
+  printf '%s\n' "$MOCK_LOCAL_SS_OUTPUT"
+fi
+exit 0
+EOF
+chmod +x "$KVM_BIN"/*
+
+# 5a. Anchor reports local Strand's non-loopback IPv4 -> CONNECTED (not false DISCONNECTED against 127.0.0.1)
+# Note: `ss -H -tn state established` omits the state column and outputs 4 fields: Recv-Q Send-Q Local Peer
+st_match="$(PATH="$KVM_BIN:$PATH" MOCK_ANCHOR_SS_OUTPUT="0 0 192.0.2.10:24800 192.0.2.42:54321" MOCK_LOCAL_SS_OUTPUT="" "$KNOT_ROOT/bin/knot" status 2>&1)"
+st_match_line="$(printf '%s\n' "$st_match" | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E '^handheld-1[[:space:]]')"
+printf '%s\n' "$st_match_line" | grep -qw "CONNECTED"
+if printf '%s\n' "$st_match_line" | grep -qw "DISCONNECTED"; then
+  echo "FAIL: subtest 5a reported DISCONNECTED: $st_match_line" >&2
+  exit 1
+fi
+
+# 5b. Anchor reports only a different IP and no local :24800 socket -> DISCONNECTED
+st_miss="$(PATH="$KVM_BIN:$PATH" MOCK_ANCHOR_SS_OUTPUT="0 0 192.0.2.10:24800 192.0.2.99:54321" MOCK_LOCAL_SS_OUTPUT="" "$KNOT_ROOT/bin/knot" status 2>&1)"
+st_miss_line="$(printf '%s\n' "$st_miss" | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E '^handheld-1[[:space:]]')"
+printf '%s\n' "$st_miss_line" | grep -qw "DISCONNECTED"
+
+# 5c. Local ss shows established client socket to :24800 -> CONNECTED
+st_local="$(PATH="$KVM_BIN:$PATH" MOCK_ANCHOR_SS_OUTPUT="" MOCK_LOCAL_SS_OUTPUT="0 0 192.0.2.42:54322 192.0.2.10:24800" "$KNOT_ROOT/bin/knot" status 2>&1)"
+st_local_line="$(printf '%s\n' "$st_local" | sed -E 's/\x1b\[[0-9;]*m//g' | grep -E '^handheld-1[[:space:]]')"
+printf '%s\n' "$st_local_line" | grep -qw "CONNECTED"
+if printf '%s\n' "$st_local_line" | grep -qw "DISCONNECTED"; then
+  echo "FAIL: subtest 5c reported DISCONNECTED: $st_local_line" >&2
+  exit 1
+fi
+echo "  -> Local Strand KVM CONNECTED vs DISCONNECTED matching: OK"

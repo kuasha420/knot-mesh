@@ -285,7 +285,7 @@ cmd_sync() {
   done
 
   # Direct Feature Dispatches
-  if [ $fleet_mode -eq 1 ]; then
+  if [ $fleet_mode -eq 1 ] && [ $dev_mode -eq 0 ] && [ $mirrors_mode -eq 0 ] && [ $terminfo_mode -eq 0 ] && [ $force_prod -eq 0 ] && [ $force_dev -eq 0 ] && [ -z "$target" ]; then
     swarm_sync_export_agyis_fleet
     return $?
   fi
@@ -303,8 +303,15 @@ cmd_sync() {
   # Safety Lockouts
   if [ $dev_mode -eq 1 ]; then
     knot_enforce_lockout "dev" "knot sync" $force_dev || return 1
-    swarm_sync_dev "$target"
-    return $?
+    local dev_rc=0 fleet_rc=0
+    swarm_sync_dev "$target" || dev_rc=$?
+    if [ $fleet_mode -eq 1 ]; then
+      swarm_sync_export_agyis_fleet || fleet_rc=$?
+    fi
+    if [ $dev_rc -ne 0 ]; then
+      return $dev_rc
+    fi
+    return $fleet_rc
   else
     knot_enforce_lockout "prod" "knot sync" $force_prod || return 1
   fi
@@ -400,11 +407,19 @@ print('\n'.join(res))
         done
       fi
       if [ "$sync_failures" -gt 0 ]; then
-        swarm_sync_export_agyis_fleet --if-exists
+        if [ $fleet_mode -eq 1 ]; then
+          swarm_sync_export_agyis_fleet
+        else
+          swarm_sync_export_agyis_fleet --if-exists
+        fi
         knot_log_warn "Mesh-wide swarm synchronization completed with $sync_failures failure(s) ($sync_count Strands updated)."
         return 1
       fi
-      swarm_sync_export_agyis_fleet --if-exists
+      if [ $fleet_mode -eq 1 ]; then
+        swarm_sync_export_agyis_fleet
+      else
+        swarm_sync_export_agyis_fleet --if-exists
+      fi
       knot_log_ok "Mesh-wide swarm synchronization complete ($sync_count Strands updated)."
     elif [ -n "$target" ] && [ "$target" != "$my_node_id" ] && [ "$target" != "$my_host" ] && [ "$target" != "$anchor_id" ] && [ "$target" != "local" ] && [ "$target" != "localhost" ]; then
       # Targeted Strand sync from Anchor
@@ -433,7 +448,11 @@ print('\n'.join(res))
       fi
 
       swarm_sync_anchor_push "$target" "$active_swarm" "$nodes_dir" "$topo_file" "$swarm_conf" 0 "$force_prod"
-      swarm_sync_export_agyis_fleet --if-exists
+      if [ $fleet_mode -eq 1 ]; then
+        swarm_sync_export_agyis_fleet
+      else
+        swarm_sync_export_agyis_fleet --if-exists
+      fi
       knot_log_ok "Swarm synchronization to Strand '$target' complete."
     else
       # Local sync only on Anchor
@@ -442,7 +461,11 @@ print('\n'.join(res))
       ssh_sync_client_config
       deskflow_configure
       kdeconnect_sync_mesh
-      swarm_sync_export_agyis_fleet --if-exists
+      if [ $fleet_mode -eq 1 ]; then
+        swarm_sync_export_agyis_fleet
+      else
+        swarm_sync_export_agyis_fleet --if-exists
+      fi
       knot_log_ok "Knot mesh synchronization complete."
     fi
   else
@@ -451,6 +474,9 @@ print('\n'.join(res))
       knot_log_warn "Notice: Device '$my_host' is a Strand. Multi-node distribution is orchestrated by the Anchor ($anchor_host)."
     fi
     swarm_sync_strand_pull
+    if [ $fleet_mode -eq 1 ]; then
+      swarm_sync_export_agyis_fleet
+    fi
   fi
 }
 
@@ -495,6 +521,8 @@ cmd_status() {
   fi
 
   local established_kvm_ips=""
+  local local_ipv4s=""
+  local local_kvm_client_connected=0
   if knot_is_anchor || [ "$my_node_id" = "$anchor_id" ] || [ "$my_host" = "$anchor_host" ] || [ "$my_host" = "$anchor_id" ]; then
     local ss_out=""
     if ss_out="$(ss -H -tn state established sport = :24800 2>&1)"; then
@@ -504,6 +532,18 @@ cmd_status() {
     local ssh_ss_out=""
     if ssh_ss_out="$(ssh -o BatchMode=yes -o ConnectTimeout=2 "$anchor_id" "ss -H -tn state established sport = :24800" 2>&1)"; then
       established_kvm_ips="$(echo "$ssh_ss_out" | awk '{print $4}' | cut -d: -f1)"
+    fi
+    if command -v ip >/dev/null; then
+      local local_ip_out=""
+      if local_ip_out="$(ip -4 -o addr show scope global 2>&1)"; then
+        local_ipv4s="$(echo "$local_ip_out" | awk '{print $4}' | cut -d/ -f1)"
+      fi
+    fi
+    if command -v ss >/dev/null; then
+      local local_ss_out=""
+      if local_ss_out="$(ss -H -tn state established dport = :24800 2>&1)" && [ -n "$local_ss_out" ]; then
+        local_kvm_client_connected=1
+      fi
     fi
   fi
 
@@ -555,7 +595,26 @@ cmd_status() {
             fi
             kvm_status="${C_GREEN}SERVER ($count connected)${C_RESET}"
           else
-            if [ -n "$established_kvm_ips" ] && echo "$established_kvm_ips" | grep -q "$resolved_ip"; then
+            local is_kvm_connected=0
+            if [ "$resolved_ip" = "127.0.0.1" ] || [ "$id" = "$my_node_id" ] || [ "$host" = "$my_host" ]; then
+              if [ -n "$established_kvm_ips" ] && [ -n "$local_ipv4s" ]; then
+                local lip
+                while IFS= read -r lip; do
+                  [ -n "$lip" ] || continue
+                  if echo "$established_kvm_ips" | grep -qxF "$lip"; then
+                    is_kvm_connected=1
+                    break
+                  fi
+                done <<< "$local_ipv4s"
+              fi
+              if [ "$is_kvm_connected" -eq 0 ] && [ "$local_kvm_client_connected" -eq 1 ]; then
+                is_kvm_connected=1
+              fi
+            elif [ -n "$established_kvm_ips" ] && echo "$established_kvm_ips" | grep -qxF "$resolved_ip"; then
+              is_kvm_connected=1
+            fi
+
+            if [ "$is_kvm_connected" -eq 1 ]; then
               kvm_status="${C_GREEN}CONNECTED${C_RESET}"
             else
               kvm_status="${C_YELLOW}DISCONNECTED${C_RESET}"
