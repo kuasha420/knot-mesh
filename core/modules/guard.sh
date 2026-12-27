@@ -62,7 +62,7 @@ export _KNOT_GUARD_RUNNING=1
 # Debounce hysteresis: 4 seconds before confirming network transition.
 # Graceful standalone: sshd kept running key-only; KVM & sudo locked.
 
-STATE_DIR="/run/knot"
+STATE_DIR="${STATE_DIR:-/run/knot}"
 mkdir -p "$STATE_DIR"
 ACTIVE_SWARM_FILE="$STATE_DIR/active_swarm"
 PID_FILE="$STATE_DIR/guard_debounce.pid"

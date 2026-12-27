@@ -80,11 +80,11 @@ sed '/^# Subcommands:/,$d' "$RUNNER" > "$RUNNER_LIB"
 
 # Test idempotency across 2 identical Strand ticks and 1 Anchor transition
 (
+  STATE_DIR="$TMP_DIR/run"
   export PATH="$MOCK_BIN:$PATH"
   export MOCK_SYSTEMCTL_LOG="$LOG_FILE"
   # shellcheck disable=SC1090
   source "$RUNNER_LIB"
-  STATE_DIR="$TMP_DIR/run"
 
   # Tick 1: transition to strand (reconciles once)
   dispatch_user_services "strand" "testswarm"

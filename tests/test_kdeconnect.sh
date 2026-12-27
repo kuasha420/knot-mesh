@@ -198,10 +198,19 @@ done
 echo "  -> Short, multiline, URL, and >16KB clipboard round-trips: OK"
 
 echo "=== [3/4] Autologin Check/Doctor & KDE Connect CLI Dispatch ==="
-check_state="$(autologin_check)"
+check_rc=0
+check_state="$(autologin_check)" || check_rc=$?
 case "$check_state" in
-  IS_ANCHOR|SESSION_LOCKED|ALREADY_LOGGED_IN|OUTSIDE_FENCE|ANCHOR_LOCKED|ANCHOR_OFFLINE|DM_MIGRATION_RECOMMENDED|READY_FOR_AUTOLOGIN) ;;
-  *) echo "FAIL: unrecognized autologin_check state '$check_state'" >&2; exit 1 ;;
+  IS_ANCHOR|SESSION_LOCKED|ALREADY_LOGGED_IN|DM_MIGRATION_RECOMMENDED|READY_FOR_AUTOLOGIN)
+    [ "$check_rc" -eq 0 ] || { echo "FAIL: autologin_check '$check_state' returned rc=$check_rc (expected 0)" >&2; exit 1; }
+    ;;
+  OUTSIDE_FENCE|ANCHOR_LOCKED)
+    [ "$check_rc" -eq 1 ] || { echo "FAIL: autologin_check '$check_state' returned rc=$check_rc (expected 1)" >&2; exit 1; }
+    ;;
+  ANCHOR_OFFLINE)
+    [ "$check_rc" -eq 2 ] || { echo "FAIL: autologin_check '$check_state' returned rc=$check_rc (expected 2)" >&2; exit 1; }
+    ;;
+  *) echo "FAIL: unrecognized autologin_check state '$check_state' (rc=$check_rc)" >&2; exit 1 ;;
 esac
 autologin_doctor >/dev/null
 

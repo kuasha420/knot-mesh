@@ -75,7 +75,15 @@ set -euo pipefail
 [ -x /usr/bin/rsync ] && exec /usr/bin/rsync "$@"
 EOF
 
-for stub in systemctl nmap nc socat; do printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 0\n' > "$MOCK_BIN/$stub"; done
+for stub in systemctl nmap nc socat deskflow-core; do printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 0\n' > "$MOCK_BIN/$stub"; done
+cat << 'EOF' > "$MOCK_BIN/kdeconnect-cli"
+#!/usr/bin/env bash
+set -euo pipefail
+case "${1:-}" in
+  --my-id) echo "mock-kde-id-001" ;;
+  *) exit 0 ;;
+esac
+EOF
 for stub in avahi-resolve getent sudo; do printf '#!/usr/bin/env bash\nset -euo pipefail\nexit 1\n' > "$MOCK_BIN/$stub"; done
 printf '#!/usr/bin/env bash\nset -euo pipefail\necho "64 bytes from 127.0.0.1: icmp_seq=1 ttl=64 time=0.200 ms"\n' > "$MOCK_BIN/ping"
 chmod +x "$MOCK_BIN"/*

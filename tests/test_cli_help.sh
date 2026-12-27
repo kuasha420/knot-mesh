@@ -65,7 +65,7 @@ for sub in "${SUBCOMMANDS[@]}"; do
   assert_rc 0 "knot $sub -h" "$KNOT_BIN" "$sub" -h
   assert_rc 0 "knot $sub --help" "$KNOT_BIN" "$sub" --help
   test_total=$((test_total + 1))
-  if echo "$HELP_OUT" | grep -qE "knot $sub([ \[]|$)"; then
+  if grep -qE "knot $sub([ \[]|$)" <<< "$HELP_OUT"; then
     echo "0" > "$RESULTS_DIR/${test_total}.rc"
   else
     echo "1" > "$RESULTS_DIR/${test_total}.rc"
@@ -75,7 +75,8 @@ done
 
 # Verify sync --help documents --fleet
 test_total=$((test_total + 1))
-if "$KNOT_BIN" sync --help | grep -qF -- "--fleet"; then
+sync_help_out="$("$KNOT_BIN" sync --help)"
+if grep -qF -- "--fleet" <<< "$sync_help_out"; then
   echo "0" > "$RESULTS_DIR/${test_total}.rc"
 else
   echo "1" > "$RESULTS_DIR/${test_total}.rc"
