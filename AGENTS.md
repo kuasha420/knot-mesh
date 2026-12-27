@@ -150,7 +150,7 @@ _Explicit CLI palettes yield 10x lower human intervention rates:_
 
 ```bash
 # ◆ Project Verification & Native Toolchain
-python3 -m unittest discover -s tests -v       # Run complete project test suite
+bash tests/run_all.sh                          # Run complete hermetic test & PSL integrity suite
 
 # ◆ Project Verification & Agyis Quality Gates
 agyis test --diff                              # Run fast targeted tests for uncommitted changes
@@ -182,8 +182,9 @@ agyis remote triage <target>                   # Compact (<2KB) multi-component 
 agyis sync                                     # Bi-directional telemetry synchronization
 
 # ◆ Custom Workspace Commands
-pytest                                         # Run complete project test suite
-bash tests/*.sh                                # Run bash test suites
+bash tests/run_all.sh                          # Full hermetic suite (PSL integrity + pytest + 14 bash suites)
+pytest -q                                      # Run Python unit test suite
+bash tests/test_psl_integrity.sh               # Fast PSL Rule 1, shell hygiene, syntax & AST gate
 ```
 
 <!-- End AGYIS-HARNESS -->

@@ -1,0 +1,17 @@
+{
+  "install": "python3 -m pip install --quiet pytest && if ! python3 -m pip install --quiet --no-deps agyis-harness; then echo 'Notice: agyis-harness pip bootstrap skipped (preinstalled or offline)'; fi",
+  "terminals": [
+    {
+      "name": "knot-tests",
+      "command": "bash tests/run_all.sh"
+    },
+    {
+      "name": "agyis-fitness",
+      "command": "agyis audit aff --tests"
+    },
+    {
+      "name": "agyis-verify",
+      "command": "agyis verify --anti-synthetic"
+    }
+  ]
+}
