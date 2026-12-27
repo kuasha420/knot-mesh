@@ -33,7 +33,7 @@ ${C_CYAN}${C_BOLD}
   ██╔═██╗ ██║╚██╗██║██║   ██║   ██║╚════╝██║╚██╔╝██║██╔══╝  ╚════██║██╔══██║
   ██║ ╚██╗██║ ╚████║╚██████╔╝   ██║      ██║ ╚═╝ ██║███████╗███████║██║  ██║
   ╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝    ╚═╝      ╚═╝     ╚═╝╚══════╝╚══════╝╚═╝  ╚═╝
-${C_RESET}${C_DIM}         Distributed Workspace Mesh for Arch Linux / KDE Plasma 6 Wayland${C_RESET}
+${C_RESET}${C_DIM}Arch/Wayland physical KVM, virtual monitor & LAN mesh — part of the Agyis ecosystem${C_RESET}
 BANNER_EOF
 }
 
@@ -47,10 +47,10 @@ ${C_BOLD}USAGE:${C_RESET}
 ${C_BOLD}COMMANDS:${C_RESET}
     ${C_GREEN}init${C_RESET}      Initialize this workstation as a Knot Mesh Anchor (SSH & KVM Server)
     ${C_GREEN}invite${C_RESET}    Print pure-SSH onboarding command to enroll a Strand device
-    ${C_GREEN}join${C_RESET}      Enroll this machine as a Strand in an existing Knot Mesh swarm over SSH
+    ${C_GREEN}join${C_RESET}      Enroll this machine as a Strand in an existing Knot Mesh desk profile over SSH
     ${C_GREEN}doctor${C_RESET}    Run comprehensive health and diagnostic checks across the mesh
     ${C_GREEN}update${C_RESET}    Update Knot Mesh binaries and modules from release or Anchor
-    ${C_GREEN}uninstall${C_RESET} Cleanly stop services, unbind mesh symlinks, and remove state
+    ${C_GREEN}uninstall${C_RESET} Cleanly stop Knot user services and remove runtime state
 
 ${C_BOLD}OPTIONS:${C_RESET}
     -h, --help       Show this help message
@@ -113,14 +113,14 @@ cmd_init() {
         cat << INIT_HELP
 ${C_BOLD}Usage:${C_RESET} knot-installer init [OPTIONS]
 
-Initialize this workstation as an Anchor for a new Knot Mesh swarm.
+Initialize this workstation as an Anchor for a new Knot Mesh desk profile (swarm).
 
 ${C_BOLD}Options:${C_RESET}
-    --name <name>        Human-readable swarm name (default: "default")
-    --id <id>            Normalized swarm profile ID (defaults to slug of name)
+    --name <name>        Human-readable desk profile (swarm) name (default: "default")
+    --id <id>            Normalized desk profile (swarm) ID (defaults to slug of name)
     --anchor-id <id>     Node ID for this Anchor workstation (default: "desktop")
-    --gateway-mac <mac>  Default gateway MAC to fence this swarm (defaults to active gateway)
-    --ssid <ssid>        Wi-Fi network SSID to fence this swarm (defaults to active SSID)
+    --gateway-mac <mac>  Default gateway MAC to fence this desk profile (defaults to active gateway)
+    --ssid <ssid>        Wi-Fi network SSID to fence this desk profile (defaults to active SSID)
     --subnet <cidr>      Network subnet CIDR for PAM/sudo trust (defaults to active subnet)
     --headless           Configure Anchor as a headless compute node without display
     --skip-firewall      Skip automated UFW / firewalld port configuration
@@ -371,7 +371,7 @@ Display pure-SSH onboarding instructions to join a Strand device to this Anchor.
 
 ${C_BOLD}Options:${C_RESET}
     --port <port>        Anchor SSH port (defaults to detected sshd port)
-    --swarm <id>         Swarm ID to advertise (defaults to active swarm)
+    --swarm <id>         Desk profile ID to advertise (defaults to active desk profile)
 INVITE_HELP
         exit 0
         ;;
@@ -397,7 +397,7 @@ INVITE_HELP
   echo -e "\n${C_GREEN}${C_BOLD}======================================================================${C_RESET}"
   echo -e "${C_GREEN}${C_BOLD}            KNOT MESH — PURE-SSH STRAND ONBOARDING                    ${C_RESET}"
   echo -e "${C_GREEN}${C_BOLD}======================================================================${C_RESET}"
-  echo -e "  ${C_BOLD}Active Swarm:${C_RESET}   ${swarm_id}"
+  echo -e "  ${C_BOLD}Active Desk:${C_RESET}    ${swarm_id} ${C_DIM}(desk profile / swarm)${C_RESET}"
   echo -e "  ${C_BOLD}Anchor SSH:${C_RESET}     ${user}@${anchor_ip}:${ssh_port}"
   echo -e "\n  ${C_BOLD}Run on the Strand device:${C_RESET}"
   echo -e "    ${C_GREEN}${C_BOLD}${join_cmd}${C_RESET}"
@@ -460,7 +460,7 @@ cmd_join() {
         cat << JOIN_HELP
 ${C_BOLD}Usage:${C_RESET} knot-installer join <user@anchor_host> [OPTIONS]
 
-Enroll this device as a Strand in an existing Knot Mesh swarm over pure SSH.
+Enroll this device as a Strand in an existing Knot Mesh desk profile (swarm) over pure SSH.
 
 ${C_BOLD}Arguments:${C_RESET}
     <user@anchor_host>   Anchor SSH target (e.g. alice@192.168.1.50 or desktop)
@@ -469,7 +469,7 @@ ${C_BOLD}Options:${C_RESET}
     --id <id>            Custom node ID (defaults to local hostname)
     --role <role>        Node role: strand or headless (default: strand)
     --port <port>        Anchor SSH port (default: 22)
-    --swarm <id>         Target swarm ID (auto-detected from Anchor if omitted)
+    --swarm <id>         Target desk profile (swarm) ID (auto-detected from Anchor if omitted)
     --skip-firewall      Skip automated UFW / firewalld port configuration
     --skip-skills        Skip symlinking Knot runtime skills into ~/.gemini/config/skills
 JOIN_HELP

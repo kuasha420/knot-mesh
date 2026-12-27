@@ -2230,7 +2230,7 @@ case "${1:-}" in
     cmd_socket "$@"
     ;;
   -h|--help|help|"")
-    echo -e "${C_BOLD}Knot - Multi-Device Physical Mesh Orchestrator${C_RESET}"
+    echo -e "${C_BOLD}Knot Mesh — Arch/Wayland physical KVM, virtual monitor & LAN mesh (Agyis ecosystem)${C_RESET}"
     echo "Usage:"
     echo "  knot update [--all|<node_id>] [--dev] Update Knot binaries & core modules (or dev git pull)"
     echo "  knot topology [show|link|unlink|remove|set-anchor|align-internal] Visual multi-screen spatial layout"
@@ -2241,9 +2241,9 @@ case "${1:-}" in
     echo "  knot fleet-sync               Export/merge active Knot nodes into ~/.config/agyis/fleet.json"
     echo "  knot resolve <node_id> [port] Resolve active IP across 3 tiers"
     echo "  knot status                   Show live status of all mesh nodes"
-    echo "  knot swarm switch <swarm_id>  Switch active physical swarm profile"
+    echo "  knot swarm switch <swarm_id>  Switch active desk profile (swarms/, distinct from AI /swarm)"
     echo "  knot doctor [node|--all]      Diagnose mesh, KVM, and portal health"
-    echo "  knot shutdown [target] [opt]  Graceful swarm-wide shutdown or reboot (--all, -d, -r, -c)"
+    echo "  knot shutdown [target] [opt]  Graceful desk-wide shutdown or reboot (--all, -d, -r, -c)"
     echo "  knot exec [-P] <target|--all> <cmd> Run commands across mesh nodes (supports -P/--parallel)"
     echo "  knot socket <status|cleanup>  Manage OpenSSH ControlMaster multiplexing sockets"
     echo "  knot kvm <restart|status|lock|unlock|lock-toggle> Manage software KVM across the mesh"

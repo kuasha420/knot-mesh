@@ -2,7 +2,7 @@
 pkgname=knot-mesh
 pkgver=1.0.0.rc6
 pkgrel=1
-pkgdesc="Distributed workspace mesh for Arch Linux / KDE Plasma 6 Wayland"
+pkgdesc="Arch/Wayland spatial KVM, virtual monitor, and LAN hardware mesh (Agyis ecosystem)"
 arch=('any')
 url="https://github.com/kuasha420/knot-mesh"
 license=('MIT')
@@ -31,7 +31,7 @@ optdepends=(
     'flatpak: Managing Wayland remote desktop portal permissions for Deskflow'
     'socat: Bidirectional socket proxying and sub-second port probing for SSH ProxyCommand'
     'openbsd-netcat: Fast zero-I/O port scanning and SSH proxy command transport'
-    'rsync: Incremental delta-transfer synchronizer for swarm deployment and fleet updates'
+    'rsync: Incremental delta-transfer synchronizer for desk profile deployment and fleet updates'
     'pipewire: Low-latency multimedia and DMA-BUF screencasting substrate for KRdp'
     'wireplumber: Session management for PipeWire'
 )

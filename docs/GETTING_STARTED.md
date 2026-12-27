@@ -8,7 +8,7 @@
 ### **Go from separate Arch Linux machines to one seamless desk in five minutes.**
 
 **Target Audience**: Arch Linux, EndeavourOS, and SteamOS Users Building a Multi-Device Wayland Desk  
-**Ecosystem**: Part of the **Agyis** ecosystem — Layer 1/2 physical hardware fabric for **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** `/fleet`.
+**Ecosystem**: Part of the **Agyis** ecosystem — physical hardware fabric for **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** `/fleet`.
 
 This guide walks you through installing **Knot Mesh**, pairing your desktop, laptop, and handheld on KDE Plasma 6 Wayland, testing KVM/clipboard/virtual displays, and optionally exporting your machines into **Agyis Harness** `/fleet`.
 
@@ -100,7 +100,7 @@ This installs the `knot` and `knot-installer` CLIs, core Wayland/SSH modules, sy
 
 ## Step 2: Set Up Your Anchor Desktop
 
-On your primary desktop, initialize your first desk profile (called a *swarm*):
+On your primary desktop, initialize your first **desk profile** (stored under `swarms/` and switched via `knot swarm switch` — distinct from AI agent `/swarm`):
 
 ```bash
 knot-installer init --name "Home Studio" --id "home"
@@ -194,7 +194,7 @@ If you use **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** to or
 
 ```bash
 knot sync --fleet          # Export or refresh ~/.config/agyis/fleet.json
-agyis fleet status         # Confirm all physical nodes appear in Ring 3 /fleet
+agyis fleet status         # Confirm all physical nodes appear in Agyis Harness /fleet
 ```
 
 You can also combine mesh sync and fleet export in one command (`knot sync --all --dev --fleet`). Once `fleet.json` exists, `knot sync`, `knot node rename`, and `knot offboard` keep it updated automatically while preserving custom `virtual_targets`, `hardware_tags`, `repo_roots`, and `enabled` flags.

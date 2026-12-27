@@ -8,18 +8,18 @@
 ### **Every physical mesh command, flag, and exit code in one place.**
 
 **Target Audience**: Daily Terminal Users, Automation Scripts, and Multi-Host Fleet Pilots  
-**Ecosystem**: Part of the **Agyis** ecosystem — Layer 1/2 physical hardware fabric for **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** `/fleet`.
+**Ecosystem**: Part of the **Agyis** ecosystem — physical hardware fabric for **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** `/fleet`.
 
 Complete command-line reference for `knot` (daily physical mesh orchestrator) and `knot-installer` (initial setup, pairing, and lifecycle utility).
 
-> **Looking for Multi-Host AI Commands?** Multi-host AI agents, Fleet Board coordination, `fleet_*` MCP tools, quota gating, LAN worktrees, and Gate 2 landing live in **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** (`/fleet`, `/fleet-ops`). Run `knot sync --fleet` to export this desk into `~/.config/agyis/fleet.json`, then use `agyis fleet <command>`.
+> **Looking for Multi-Host AI Commands?** Multi-host AI agents, Fleet Board coordination, `fleet_*` MCP tools, quota gating, LAN worktrees, and GPG-signed local branch landing live in **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** (`/fleet`, `/fleet-ops`). Run `knot sync --fleet` to export this desk into `~/.config/agyis/fleet.json`, then use `agyis fleet <command>`.
 
 ---
 
 ## Table of Contents
 
 - [Global Environment Variables](#global-environment-variables)
-- [Error Handling & Diagnostic Observability (PSL Gold Standard)](#error-handling--diagnostic-observability-psl-gold-standard)
+- [Strict Failure Transparency (Zero Error Swallowing)](#strict-failure-transparency-zero-error-swallowing)
 - [1. Core Mesh & Fleet Bridge Commands](#1-core-mesh--fleet-bridge-commands)
   - [knot status](#knot-status)
   - [knot doctor](#knot-doctor)
@@ -43,7 +43,7 @@ Complete command-line reference for `knot` (daily physical mesh orchestrator) an
   - [knot display](#knot-display)
   - [knot topology](#knot-topology)
   - [knot color / knot palette](#knot-color--knot-palette)
-- [3. Layer 3/4 Multi-Host AI (`agyis fleet`)](#3-layer-34-multi-host-ai-agyis-fleet)
+- [3. Multi-Host AI (`agyis fleet`)](#3-multi-host-ai-agyis-fleet)
 - [4. `knot-installer` — Onboarding & Lifecycle CLI](#4-knot-installer--onboarding--lifecycle-cli)
   - [knot-installer init](#knot-installer-init)
   - [knot-installer invite](#knot-installer-invite)
@@ -58,7 +58,7 @@ Complete command-line reference for `knot` (daily physical mesh orchestrator) an
 
 | Variable | Description | Default |
 | :--- | :--- | :--- |
-| `KNOT_ACTIVE_SWARM` | Explicitly overrides the active swarm profile for the shell session. | Read from `/run/knot/active_swarm` or `~/.local/state/knot/active_swarm` |
+| `KNOT_ACTIVE_SWARM` | Explicitly overrides the active desk profile (stored under `swarms/`, distinct from AI agent `/swarm`) for the shell session. | Read from `/run/knot/active_swarm` or `~/.local/state/knot/active_swarm` |
 | `KNOT_RUNTIME_DIR` | Directory containing runtime fences, sockets, and transient PID files. | `/run/knot` |
 | `KNOT_VERSION` | Knot release version override. | Read from [`VERSION`](../VERSION) |
 | `KNOT_TEST_MODE` | If set (`1`), bypasses graphical prompts and system modifications. | Empty |
@@ -67,9 +67,9 @@ Complete command-line reference for `knot` (daily physical mesh orchestrator) an
 
 ---
 
-## Error Handling & Diagnostic Observability (PSL Gold Standard)
+## Strict Failure Transparency (Zero Error Swallowing)
 
-All Knot Mesh CLI utilities, daemons, and tests enforce the **PSL Gold Standard**:
+All Knot Mesh CLI utilities, daemons, and tests enforce strict failure transparency:
 - **Zero Error Swallowing**: `2>/dev/null`, `&>/dev/null`, `>/dev/null 2>&1`, `|| true`, and `|| :` are permanently banned.
 - **Exit Codes**:
   - `0`: Operation succeeded; target is healthy and operational.
@@ -87,8 +87,6 @@ Displays live mesh telemetry: active swarm profile, local node identity, reachab
 
 ```bash
 knot status
-# or simply:
-knot
 ```
 
 ### `knot doctor`
@@ -98,7 +96,7 @@ Multi-tier health audit covering systemd units, network interfaces, SSH keys, Wa
 knot doctor local                  # Diagnose local workstation only
 knot doctor <node_id>              # Remotely diagnose a specific node
 knot doctor --all                  # Fleet-wide diagnosis across active nodes
-knot doctor --repair               # Diagnose and run automated repairs (alias: --fix)
+knot doctor --repair               # Diagnose and run automated repairs
 ```
 
 Checks:
@@ -204,7 +202,7 @@ knot onboard [node_id]
 ```
 
 ### `knot swarm switch`
-Switches the active swarm profile (alias: `use`), recompiles Deskflow configuration for the new role/topology, and restarts `knot-deskflow.service` and `knot-stripd.service`.
+Switches the active **desk profile** (alias: `use`; stored under `swarms/`, distinct from AI agent `/swarm`), recompiles Deskflow configuration for the new role/topology, and restarts `knot-deskflow.service` and `knot-stripd.service`.
 
 ```bash
 knot swarm switch <swarm_id>       # e.g. home, office
@@ -215,14 +213,16 @@ Coordinates graceful service teardown and poweroff/reboot across one node or the
 
 ```bash
 knot shutdown status               # Show pending shutdown/reboot timers
-knot shutdown cancel               # Cancel pending scheduled shutdown timers
-knot shutdown [node] poweroff      # Power off a specific node
-knot shutdown [node] reboot        # Reboot a specific node
-knot shutdown --all poweroff       # Power off all Strands, then the Anchor
-knot shutdown --all reboot         # Reboot all Strands, then the Anchor
+knot shutdown --all status         # Show pending timers across the desk
+knot shutdown --cancel             # Cancel pending scheduled shutdown locally
+knot shutdown --all --cancel       # Cancel pending timers across the desk
+knot shutdown [node]               # Power off a specific node
+knot shutdown [node] --reboot      # Reboot a specific node
+knot shutdown --all                # Power off all Strands, then the Anchor
+knot shutdown --all --reboot       # Reboot all Strands, then the Anchor
 ```
 
-Flags: `-d, --delay <minutes|now>`, `-m, --msg "<message>"`, `-f, --force, -y`.
+Flags: `-r, --reboot`, `-c, --cancel`, `-s, --show`, `-d, --delay <minutes|now>`, `-m, --msg "<message>"`, `-f, --force, -y`.
 
 ---
 
@@ -326,11 +326,11 @@ knot palette [<node_id>] [options] # Exact alias for `knot color`
 
 ---
 
-## 3. Layer 3/4 Multi-Host AI (`agyis fleet`)
+## 3. Multi-Host AI (`agyis fleet`)
 
-Multi-host AI orchestration is provided by `agyis-harness` Ring 3 after running `knot sync --fleet`:
+Multi-host AI orchestration is provided by **Agyis Harness** ([`kuasha420/agyis-harness`](https://github.com/kuasha420/agyis-harness)) after running `knot sync --fleet`:
 
-| Capability | Command (`agyis-harness`) |
+| Capability | Command (**Agyis Harness**) |
 | :--- | :--- |
 | Fleet node status, quota & cloud overview | `agyis fleet status` |
 | Bounded remote execution | `agyis fleet exec <node> "<cmd>"` |
@@ -338,7 +338,7 @@ Multi-host AI orchestration is provided by `agyis-harness` Ring 3 after running 
 | Multi-device Fleet Board | `agyis fleet start` / `add` / `post` / `read` / `plan` / `kill` |
 | Quota polling & gating | `agyis fleet quota` |
 | LAN git parity & worktree sync | `agyis fleet sync-git` |
-| Remote branch harvest & Gate 2 landing | `agyis fleet land` / `agyis fleet harvest` |
+| Remote branch harvest & local GPG-signed branch landing | `agyis fleet land` / `agyis fleet harvest` |
 | Multi-device keepawake & recovery | `agyis fleet keepawake` / `agyis fleet recover` |
 
 ---
@@ -390,7 +390,7 @@ knot-installer update [arguments...]
 ```
 
 ### `knot-installer uninstall`
-Stops and disables Knot user services (`knot-deskflow`, `knot-guard`, `knot-stripd`, reconcile timers), unlinks binaries, removes PAM drop-ins, and cleans `/run/knot`. Configuration files in `~/.config/knot` are preserved unless deleted manually.
+Stops and disables Knot user services (`knot-deskflow`, `knot-guard`, `knot-stripd`, reconcile timers) and removes `/run/knot` runtime state. Installed binaries and configuration files in `~/.config/knot` are preserved unless deleted manually.
 
 ```bash
 knot-installer uninstall [-y]

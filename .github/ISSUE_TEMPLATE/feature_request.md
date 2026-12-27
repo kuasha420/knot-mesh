@@ -1,24 +1,24 @@
 ---
 name: Feature Request
-about: Suggest an idea or architectural capability for Knot Mesh
+about: Suggest a new capability or workflow improvement for Knot Mesh
 title: "[FEAT] "
 labels: ["enhancement"]
 assignees: ""
 ---
 
-## Summary / Problem Statement
-A clear and concise description of the feature or problem you are addressing.
+## Problem or Goal
+What are you trying to do today that feels awkward, manual, or missing?
 
 ## Proposed Solution
-A clear description of what should happen, new CLI commands, or runtime behaviors.
+Describe the command, workflow, or desktop behavior you would like to see.
 
-## Hardware & Topology Impact
-- Does this affect Strand (Client), Anchor, or Headless nodes?
-- Does this require daemon or systemd user service changes?
-- Does this interact with Wayland, KDE Connect, or Deskflow KVM?
+## Affected Devices & Services
+- **Node Role**: Anchor / Strand (Laptop or Handheld) / Headless
+- **Services**: Does this touch systemd user services or `knot-guard`?
+- **Desktop Stack**: Does this interact with Wayland, KDE Connect, virtual monitors, or Deskflow KVM?
 
 ## Alternatives Considered
-A clear and concise description of any alternative solutions or workarounds considered.
+Any workarounds or other approaches you have already tried.
 
 ## Additional Context
-Add any other context, references, or diagrams here.
+Add screenshots, diagrams, or links to related issues if helpful.

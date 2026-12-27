@@ -26,7 +26,7 @@ ${C_CYAN}${C_BOLD}
   ██╔═██╗ ██║╚██╗██║██║   ██║   ██║╚════╝██║╚██╔╝██║██╔══╝  ╚════██║██╔══██║
   ██║ ╚██╗██║ ╚████║╚██████╔╝   ██║      ██║ ╚═╝ ██║███████╗███████║██║  ██║
   ╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝    ╚═╝      ╚═╝     ╚═╝╚══════╝╚══════╝╚═╝  ╚═╝
-${C_RESET}${C_DIM}         Distributed Workspace Mesh for Arch Linux / KDE Plasma 6 Wayland${C_RESET}
+${C_RESET}${C_DIM}Arch/Wayland physical KVM, virtual monitor & LAN mesh — part of the Agyis ecosystem${C_RESET}
 BANNER_EOF
 }
 
@@ -130,7 +130,7 @@ interactive_onboarding() {
   echo -e "${C_GREEN}${C_BOLD}======================================================================${C_RESET}"
   echo -e "How would you like to configure this machine?"
   echo -e "  ${C_BOLD}[1] Anchor Workstation${C_RESET}  (SSH mesh controller, KVM server)"
-  echo -e "  ${C_BOLD}[2] Strand Device${C_RESET}       (Laptop / handheld client to join a swarm)"
+  echo -e "  ${C_BOLD}[2] Strand Device${C_RESET}       (Laptop / handheld client to join a desk profile)"
   echo -e "  ${C_BOLD}[3] Skip for now${C_RESET}        (I will configure manually later)"
   read -r -p "Select option [1-3] (3): " choice
 

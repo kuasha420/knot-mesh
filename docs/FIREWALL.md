@@ -8,7 +8,7 @@
 ### **Subnet-scoped LAN sockets only — zero public ports, zero custom HTTP daemons.**
 
 **Target Audience**: Linux Administrators, Security-Conscious Desktop Users, and Home-Lab Operators  
-**Ecosystem**: Part of the **Agyis** ecosystem — Layer 1/2 physical hardware fabric for **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** `/fleet`.
+**Ecosystem**: Part of the **Agyis** ecosystem — physical hardware fabric for **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** `/fleet`.
 
 **TL;DR:** Knot Mesh never opens ports to the public internet and never runs an HTTP control server. Every socket below is strictly scoped to your trusted local LAN subnet (for example `192.168.1.0/24`), authenticated by Ed25519 SSH keys or SHA-256-pinned Deskflow TLS certificates, and automatically isolated by `knot-guard` whenever a roaming device leaves a trusted network.
 
@@ -46,7 +46,7 @@ Scope every rule strictly to your trusted local subnet CIDR:
 2. **Pure-SSH Trust & Pinned Deskflow TLS**:
    - All remote execution, topology distribution, and virtual-monitor cert seeding run over key-authenticated OpenSSH (`ControlMaster`).
    - Deskflow connections verify the Anchor's X.509 SHA-256 fingerprint (`~/.config/Deskflow/tls/deskflow.pem`, `0600`) distributed directly over SSH — no unverified trust-on-first-use prompts.
-3. **Hardware-Anchored Roaming Isolation (`knot-guard`)**: On untrusted Wi-Fi networks (where the router's Gateway MAC and Wi-Fi BSSID don't match a registered swarm), `knot-guard` stops Deskflow KVM and revokes dynamic PAM passwordless `sudo` automatically.
+3. **Hardware-Anchored Roaming Isolation (`knot-guard`)**: On untrusted Wi-Fi networks (where the router's Gateway MAC and Wi-Fi BSSID don't match a registered desk profile), `knot-guard` stops Deskflow KVM and revokes dynamic PAM passwordless `sudo` automatically.
 
 ---
 

@@ -1,6 +1,6 @@
 # AGENTS.md — Knot Mesh Engineering Governance & Operational Protocol
 
-Welcome to **Knot Mesh** (`kuasha420/knot-mesh`). All autonomous agents, subagents, and human contributors operating within this repository are bound by the governance standards, architectural gradients, verification rules, and engineering protocol defined in this document.
+Welcome to **Knot Mesh** (`kuasha420/knot-mesh`), the Arch/Wayland physical KVM, virtual monitor, and LAN hardware fabric in the **Agyis** ecosystem (bridging into **Agyis Harness** `/fleet`). All autonomous agents, subagents, and human contributors operating within this repository are bound by the governance standards, architectural gradients, verification rules, and engineering protocol defined in this document.
 
 ---
 
@@ -182,7 +182,7 @@ agyis remote triage <target>                   # Compact (<2KB) multi-component 
 agyis sync                                     # Bi-directional telemetry synchronization
 
 # ◆ Custom Workspace Commands
-bash tests/run_all.sh                          # Full hermetic suite (PSL integrity + pytest + 14 bash suites)
+bash tests/run_all.sh                          # Full hermetic suite (PSL integrity + pytest + 13 bash contract suites; 15 total)
 pytest -q                                      # Run Python unit test suite
 bash tests/test_psl_integrity.sh               # Fast PSL Rule 1, shell hygiene, syntax & AST gate
 ```

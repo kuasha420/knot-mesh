@@ -74,7 +74,7 @@ knot screen <status|unlock|lock|login>               # Control session lock/wake
 knot autologin <status|check|doctor|reconcile|local> # Non-destructive advisory autologin
 knot node <list|rename|remove>                       # Node lifecycle (auto-updates fleet.json if present)
 knot offboard <node_id> [--purge-remote]             # Decommission node cleanly
-knot shutdown [--all|<node>] <poweroff|reboot>       # Coordinated fleet power control
+knot shutdown [--all|<node>] [--reboot|--cancel|status] # Coordinated fleet power control
 knot color [<node_id>] [--hex-only|--json]           # Per-node WCAG accent colors for knot-stripd
 ```
 

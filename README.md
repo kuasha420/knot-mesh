@@ -9,7 +9,7 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Arch_Linux_%C2%B7_KDE_Plasma_6_Wayland-1793d1.svg)](https://archlinux.org)
 [![Tests](https://img.shields.io/badge/Tests-15_Hermetic_Suites_Passing-brightgreen.svg)](tests/run_all.sh)
-[![AFF](https://img.shields.io/badge/AFF-100%2F100-brightgreen.svg)](ARCHITECTURE.md)
+[![Architecture Fitness](https://img.shields.io/badge/Architecture_Fitness-100%2F100-brightgreen.svg)](ARCHITECTURE.md)
 [![Ecosystem](https://img.shields.io/badge/Ecosystem-Agyis-0E7C74.svg)](https://github.com/kuasha420/agyis-harness)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
@@ -44,7 +44,7 @@ knot doctor --all
 
 ```bash
 knot sync --fleet          # Non-destructive merge -> ~/.config/agyis/fleet.json (0600)
-agyis fleet status         # See all your machines immediately in Ring 3 /fleet
+agyis fleet status         # See all your machines immediately in Agyis Harness /fleet
 ```
 
 ---
@@ -103,7 +103,7 @@ Need an extra monitor right now? Turn a docked handheld or laptop into a live Wa
 | 7 | `knot clip sync --all` | Share your Wayland/Klipper clipboard across paired machines (or verify round-trip with `knot clip test --all`). |
 | 8 | `knot topology show` | Visualize your 2D desk layout and adjust edges with `knot topology link <src> <dir> <dst>`. |
 | 9 | `knot exec -P --all "<cmd>"` | Run bounded parallel SSH commands across every machine at zero AI token cost. |
-| 10 | `knot shutdown --all poweroff` | Gracefully power off or reboot Strands first, then the Anchor, when wrapping up for the night. |
+| 10 | `knot shutdown --all` | Gracefully power off Strands first, then the Anchor (`--reboot` to reboot). |
 
 Explore every flag in the **[CLI Reference Manual](docs/CLI_REFERENCE.md)**.
 
@@ -115,8 +115,8 @@ Knot Mesh deliberately stays lean and focused on your physical hardware. Multi-h
 
 | Layer | Owner | What It Handles |
 | :--- | :--- | :--- |
-| **Layer 1/2 — Physical Desk & LAN** | **Knot Mesh** *(this repo)* | Zero-config LAN resolution, `ControlMaster` SSH, Wayland Deskflow KVM + TLS pinning, virtual monitors (`krdpserver`/KRDC), edge strips (`knot-stripd`), KDE Connect clipboard, lockscreen/autologin, roaming guard & PAM sudo gate, fleet power, and `knot sync --fleet`. |
-| **Layer 3/4 — Multi-Host AI Orchestration** | **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** (`/fleet`, `/fleet-ops`) | Multi-host AI agents, Fleet Board (`fleet_*` MCP tools), pool-aware quota gates, LAN git worktrees, and local Gate 2 GPG landing. |
+| **Physical Desk & LAN** | **Knot Mesh** *(this repo)* | Zero-config LAN resolution, `ControlMaster` SSH, Wayland Deskflow KVM + TLS pinning, virtual monitors (`krdpserver`/KRDC), edge strips (`knot-stripd`), KDE Connect clipboard, lockscreen/autologin, roaming guard & PAM sudo gate, fleet power, and `knot sync --fleet`. |
+| **Multi-Host AI Orchestration** | **[Agyis Harness](https://github.com/kuasha420/agyis-harness)** (`/fleet`, `/fleet-ops`) | Multi-host AI agents, Fleet Board (`fleet_*` MCP tools), pool-aware quota gates, LAN git worktrees, and GPG-signed local branch landing. |
 
 Because the layers meet only at `~/.config/agyis/fleet.json` (`0600`), an AI rate limit or agent crash can never freeze your mouse, drop a virtual monitor, or break your roaming network fence.
 
@@ -131,7 +131,7 @@ Choose the guide written for what you are doing right now:
 | **Setting up your desk** | **[Getting Started Guide](docs/GETTING_STARTED.md)** | Step-by-step install, Anchor bootstrap, Strand pairing, screen layout, virtual monitors, and optional `fleet.json` bridge. |
 | **Daily terminal power users** | **[CLI Reference Manual](docs/CLI_REFERENCE.md)** | Complete `knot` and `knot-installer` command syntax, environment variables, and exit codes. |
 | **Security & network reviewers** | **[Firewall & Security Guide](docs/FIREWALL.md)** | Exact subnet-scoped LAN ports (`22`, `24800`, `5353`, `1714–1764`, `5900–5950`) and UFW / firewalld / nftables rules. |
-| **Contributors & architects** | **[System Architecture](ARCHITECTURE.md)** · **[AGENTS.md](AGENTS.md)** | Pure-SSH trust model, InputCapture shim, roaming guard design, `fleet.json` schema contract, and PSL Gold Standard rules. |
+| **Contributors & architects** | **[System Architecture](ARCHITECTURE.md)** · **[AGENTS.md](AGENTS.md)** | Pure-SSH trust model, InputCapture shim, roaming guard design, `fleet.json` schema contract, and strict failure-transparency engineering rules. |
 | **AI agents operating the mesh** | **[Operational Skill](runtime/skills/knot-mesh/SKILL.md)** | Compact single-source runbook symlinked globally to `~/.gemini/config/skills/knot-mesh` by `knot sync --dev`. |
 
 ---
@@ -142,7 +142,7 @@ Choose the guide written for what you are doing right now:
 
 | Repository | Role |
 | :--- | :--- |
-| **[`kuasha420/agyis-harness`](https://github.com/kuasha420/agyis-harness)** | Flagship deterministic guardrail runtime, Cockpit Director, HUD, and Ring 3/4 `/fleet` orchestration for Google Antigravity™. |
+| **[`kuasha420/agyis-harness`](https://github.com/kuasha420/agyis-harness)** | Flagship deterministic guardrail runtime, Cockpit Director, HUD, and multi-host `/fleet` orchestration for Google Antigravity™. |
 | **[`agyis-labs/opencode-connector`](https://github.com/agyis-labs/opencode-connector)** | Bidirectional Antigravity and OpenCode SQLite and MCP bridge. |
 | **[`agyis-labs/opencode-zero`](https://github.com/agyis-labs/opencode-zero)** | `$0`-first open-weight workspace across 35 providers. |
 | **[`agyis-labs/skills`](https://github.com/agyis-labs/skills)** | Pure-POSIX gatekeeper skills (`agentskills.io` v1.0) for 75+ coding clients. |
@@ -156,7 +156,7 @@ Choose the guide written for what you are doing right now:
 - **Zero Public Ports & Pure-SSH Trust**: Knot never runs a custom HTTP control plane or exposes ports beyond your trusted local LAN subnet. Manifests, topologies, and Deskflow TLS certificates move strictly over key-authenticated OpenSSH.
 - **Hardware-Anchored Roaming Isolation**: `knot-guard` identifies trusted networks by default Gateway MAC and Wi-Fi BSSID (never just SSID or IP), uses immutable session birth keys to avoid idle `sudo` wakeups on handheld batteries, and revokes dynamic PAM passwordless `sudo` the moment you leave a trusted network.
 - **Zero Telemetry**: Everything stays 100% local on your LAN.
-- **Verified Automatically**: `bash tests/run_all.sh` runs **15 hermetic test suites** (`test_psl_integrity.sh` zero-error-swallowing + AST gate, `21` `pytest` tests, and `13` isolated bash contract suites), passing `agyis audit aff --tests` at **`100.0/100`** and `agyis verify --anti-synthetic` with `0` warnings. Ring 4A Cloud Remote Agent config lives in [`.agents/environment.json`](.agents/environment.json).
+- **Verified Automatically**: `bash tests/run_all.sh` runs **15 hermetic test suites** (`test_psl_integrity.sh` zero-error-swallowing + AST gate, `21` `pytest` tests, and `13` isolated bash contract suites), passing Architecture Fitness (`agyis audit aff --tests`) at **`100.0/100`** and `agyis verify --anti-synthetic` with `0` warnings. Cloud remote-agent environment config lives in [`.agents/environment.json`](.agents/environment.json).
 
 </details>
 
